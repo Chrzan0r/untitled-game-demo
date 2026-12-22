@@ -1,6 +1,8 @@
 "use strict";
 (() => {
   // gra/src/dzwiek.ts
+  var NAGRANIA = ["wowSuper"];
+  var nagrania = {};
   var ac;
   var glosn;
   var tla = {};
@@ -48,6 +50,15 @@
     }
     ac.resume();
     glosn.gain.value = on ? 1 : 0;
+    for (const id of NAGRANIA) {
+      let a = nagrania[id];
+      if (!a) {
+        a = nagrania[id] = new Audio();
+        a.src = `d/${id}.${a.canPlayType('audio/ogg; codecs="opus"') ? "ogg" : "mp3"}`;
+        a.load();
+      }
+      a.muted = !on;
+    }
     nastroj(tlo);
   }
   function nastroj(tlo) {
@@ -65,6 +76,12 @@
     o.start();
     o.stop(t + dl);
   }
+  function nagranie(id) {
+    const a = nagrania[id];
+    if (!a || a.muted) return;
+    a.currentTime = 0;
+    a.play().catch((e) => console.warn(`Nagranie „${id}” nie zagrało:`, e));
+  }
   var klikniecie = () => ton(520, 0.05, 0.03);
   var brzdek = () => {
     ton(660, 0.1, 0.04);
@@ -78,6 +95,47 @@
     a.gain.exponentialRampToValueAtTime(1e-3, t + 0.07);
     s.connect(q).connect(a).connect(glosn);
     s.start();
+  }
+
+  // gra/src/wymiary.ts
+  var W = 320;
+  var H = 284;
+  var SH = 216;
+  var FW = 60;
+  var FH = 116;
+  var STOPY = 108;
+  var WZROST = 106;
+
+  // gra/src/detektyw.ts
+  var MALA = 12;
+  var DUZA = 1.2;
+  var wys = (w) => Math.round(FH * w / FW);
+  var skalaRysunku = (k) => k >= 1.1 ? k : Math.min(FW, Math.max(MALA, 2 * Math.round(FW * k / 2))) / FW;
+  var gotowy = (i) => !!i && i.naturalWidth > 0;
+  function rysujDetektywa(g2, a, X, Y2, skala2, kier, kl = 0) {
+    const k = skalaRysunku(skala2), rzad = kier === "przod" ? 1 : kier === "tyl" ? 2 : 0, w = Math.round(FW * k), h = Math.round(FH * k), lewo = -Math.round(w / 2), x = Math.round(X), y = Math.round(Y2 - STOPY * k);
+    g2.fillStyle = "rgba(12,7,26,.55)";
+    const cw = Math.max(5, 19 * k), ch = Math.max(2, 5 * k);
+    for (let j = -Math.ceil(ch); j <= ch; j++)
+      for (let i = -Math.ceil(cw); i <= cw; i++) {
+        const r = (i / cw) ** 2 + (j / ch) ** 2;
+        if (r < 0.55 || r < 1 && (x + i + Math.round(Y2) + j) % 2 === 0) g2.fillRect(x + i, Math.round(Y2) + j, 1, 1);
+      }
+    g2.save();
+    g2.imageSmoothingEnabled = false;
+    g2.translate(x, y);
+    if (kier === "prawo") g2.scale(-1, 1);
+    if (k > 1) {
+      const sw = Math.round(FW * DUZA), sh = Math.round(FH * DUZA);
+      if (gotowy(a.duzy)) g2.drawImage(a.duzy, kl * sw, rzad * sh, sw, sh, lewo, 0, w, h);
+    } else if (w === FW) {
+      if (gotowy(a.det)) g2.drawImage(a.det, kl * FW, rzad * FH, FW, FH, lewo, 0, FW, FH);
+    } else if (gotowy(a.male)) {
+      let sy = rzad * (h + 2);
+      for (let v = MALA; v < w; v += 2) sy += 3 * (wys(v) + 2);
+      g2.drawImage(a.male, kl * (w + 2), sy, w + 2, h + 2, lewo - 1, -1, w + 2, h + 2);
+    }
+    g2.restore();
   }
 
   // gra/src/font.ts
@@ -108,19 +166,14 @@
     biuroOparcia: "biuro-oparcia.png",
     detBiuro: "detektyw-biuro.png",
     siedza: "siedza.png",
-    komputer: null
-    // zbliżenie w biurze: 'komputer.png', 320×216
+    komputer: "komputer.png",
+    // zbliżenie w biurze, ekran zgaszony
+    komputerNajazd: "komputer-najazd.png"
+    // włączony ekran i najazd na niego, klatki 320×216 jedna pod drugą
   };
 
   // gra/src/plotno.ts
   var $ = (id) => document.getElementById(id);
-  var W = 320;
-  var H = 284;
-  var SH = 216;
-  var FW = 60;
-  var FH = 116;
-  var STOPY = 108;
-  var WZROST = 106;
   var g = $("c").getContext("2d");
   var ui = $("ui");
   var root = $("gra");
@@ -144,6 +197,15 @@
       img[k].src = "a/" + plik;
     }
   var jest = (k) => !!img[k] && img[k].naturalWidth > 0;
+  function wczytajTla(dane, gotowe) {
+    for (const [id, { tlo }] of Object.entries(dane.sceny))
+      if (tlo) {
+        const i = new Image();
+        i.src = gotowe[id] || "a/" + tlo;
+        Object.assign(img, { [id]: i });
+      }
+  }
+  var obraz = (scena) => Object.hasOwn(img, scena) && jest(scena) ? img[scena] : void 0;
   var pamiec = /* @__PURE__ */ new Map();
   var szer = (t) => [...t].reduce((s, c) => s + (FONT[c] || FONT["?"])[0], 0);
   function litery(t, kolor, { obrys = false } = {}) {
@@ -153,7 +215,7 @@
     const o = document.createElement("canvas"), q = o.getContext("2d");
     o.width = szer(t) + 3;
     o.height = 20;
-    const rysuj2 = (dx, dy, k) => {
+    const rysuj3 = (dx, dy, k) => {
       q.fillStyle = k;
       let x = 1 + dx;
       for (const c of t) {
@@ -175,8 +237,8 @@
         [0, 1],
         [1, 1]
       ])
-        rysuj2(a, b, "#0d0818");
-    rysuj2(0, 0, kolor);
+        rysuj3(a, b, "#0d0818");
+    rysuj3(0, 0, kolor);
     if (pamiec.size > 400) pamiec.clear();
     pamiec.set(klucz, o);
     return o;
@@ -209,6 +271,59 @@
     g.fillRect(x + 1, y + h - 1, w - 1, 1);
   }
 
+  // gra/src/trasa.ts
+  var ZAPAS = 0.6;
+  var SPLASZCZENIE = 0.45;
+  var wewnatrz = (P, x, y) => {
+    let w = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const [ax, ay] = P[j], [bx, by] = P[i];
+      if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) w = !w;
+    }
+    return w;
+  };
+  var naKrawedziach = (P, x, y) => P.map(([bx, by], i) => {
+    const [ax, ay] = P[(i || P.length) - 1], dl = (bx - ax) ** 2 + (by - ay) ** 2, u = dl ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / dl)) : 0, qx = ax + u * (bx - ax), qy = ay + u * (by - ay);
+    return [Math.hypot(x - qx, y - qy), qx, qy];
+  });
+  var doKrawedzi = (P, x, y) => Math.min(...naKrawedziach(P, x, y).map((k) => k[0]));
+  var wolno = ({ podloga, przeszkody = [] }, x, y) => (wewnatrz(podloga, x, y) || doKrawedzi(podloga, x, y) <= ZAPAS) && !przeszkody.some((p) => wewnatrz(p, x, y) && doKrawedzi(p, x, y) > ZAPAS);
+  function naPodloge(t, x, y) {
+    if (wewnatrz(t.podloga, x, y) && !t.przeszkody?.some((p) => wewnatrz(p, x, y))) return [x, y];
+    const k = [t.podloga, ...t.przeszkody || []].flatMap((p) => naKrawedziach(p, x, y)).sort((a, b) => a[0] - b[0]).find(([, qx, qy]) => wolno(t, qx, qy));
+    return k ? [k[1], k[2]] : [x, y];
+  }
+  var prosto = (t, a, b) => {
+    const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1.5);
+    for (let i = 1; i < n; i++) if (!wolno(t, a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)) return false;
+    return true;
+  };
+  var odl = (a, b) => Math.hypot(b[0] - a[0], (b[1] - a[1]) / SPLASZCZENIE);
+  function trasa(t, skad, dokad) {
+    const wynik = [], start2 = naPodloge(t, ...skad), cel3 = naPodloge(t, ...dokad);
+    if (odl(start2, skad) > 1) wynik.push(start2);
+    if (prosto(t, start2, cel3)) return [...wynik, cel3];
+    const p = [start2, cel3, ...[t.podloga, ...t.przeszkody || []].flat().filter((q) => wolno(t, ...q))], koszt = p.map((_, i) => i ? Infinity : 0), z = p.map(() => -1), gotowe = /* @__PURE__ */ new Set();
+    for (; ; ) {
+      let i = -1;
+      for (let j = 0; j < p.length; j++) if (!gotowe.has(j) && koszt[j] < Infinity && (i < 0 || koszt[j] < koszt[i])) i = j;
+      if (i < 0 || i === 1) break;
+      gotowe.add(i);
+      for (let j = 1; j < p.length; j++) {
+        const k2 = koszt[i] + odl(p[i], p[j]);
+        if (!gotowe.has(j) && k2 < koszt[j] && prosto(t, p[i], p[j])) {
+          koszt[j] = k2;
+          z[j] = i;
+        }
+      }
+    }
+    let k = 1;
+    if (koszt[1] === Infinity) k = [...gotowe].reduce((a, b) => odl(p[b], cel3) < odl(p[a], cel3) ? b : a);
+    const droga = [];
+    for (; k > 0; k = z[k]) droga.unshift(p[k]);
+    return [...wynik, ...droga];
+  }
+
   // gra/src/silnik.ts
   var CZ = [
     ["daj", "Daj"],
@@ -224,7 +339,7 @@
   var NAZWA = Object.fromEntries(CZ);
   var KLAW = "qweasdzxc";
   var T;
-  var nowyStan = () => ({ scena: "ulica", x: 150, y: 202, kier: "przod", rzeczy: ["lupa", "zapalniczka"], flagi: {}, gra: false });
+  var nowyStan = () => ({ scena: "ulica", x: 150, y: 202, kier: "przod", rzeczy: ["lupa", "zapalniczka"], flagi: {}, gra: false, byl: [] });
   var S = nowyStan();
   var F = () => S.flagi;
   var gra = window.gra = {
@@ -260,6 +375,8 @@
   var zajete = false;
   var pomin = null;
   var opcje = null;
+  var przygaszone = null;
+  var trzyma = false;
   var mowa = null;
   var film = null;
   var napis = null;
@@ -275,8 +392,8 @@
   var sc = () => T.SCENY[S.scena];
   var tloDzwieku = () => sc().dzwiek || S.scena;
   var gora = () => {
-    const i = przelot ? "przelot" : S.scena;
-    return film || !jest(i) ? 0 : Math.max(0, img[i].naturalHeight - SH);
+    const i = obraz(przelot ? "przelot" : S.scena);
+    return film || !i ? 0 : Math.max(0, i.naturalHeight - SH);
   };
   var uniesienie = () => Math.round(kamera * gora());
   var bok = 0;
@@ -294,7 +411,7 @@
     bokCel = x;
     kameraBok(0, true);
   }
-  async function jedz(cel2, ms = 1600 + gora() * Math.abs(cel2 - kamera) * 17, postoj = 0) {
+  async function jedz(cel3, ms = 1600 + gora() * Math.abs(cel3 - kamera) * 17, postoj = 0) {
     const od = kamera, t0 = performance.now() + postoj;
     let stop = !RUCH || !gora();
     pomin = () => {
@@ -302,14 +419,18 @@
     };
     while (!stop) {
       const u = Math.max(0, Math.min(1, (performance.now() - t0) / ms));
-      kamera = od + (cel2 - od) * u * u * (3 - 2 * u);
+      kamera = od + (cel3 - od) * u * u * (3 - 2 * u);
       if (u === 1) break;
       await new Promise(requestAnimationFrame);
     }
-    kamera = cel2;
+    kamera = cel3;
     pomin = null;
     return !stop;
   }
+  var zjazd = () => {
+    const z = sc().zjazd;
+    return jedz(0, z && z.czas * 1e3, z && z.postoj * 1e3);
+  };
   async function intro() {
     if (!przelot) return false;
     const p = przelot;
@@ -343,34 +464,10 @@
     }
   }
   var skala = (y) => sc().skala(y);
-  var MALA = 12;
-  var wys = (w) => Math.round(FH * w / FW);
-  var naSzerokosc = (k) => Math.min(FW, Math.max(MALA, 2 * Math.round(FW * k / 2)));
-  function klatka(kl, rzad, w) {
-    const h = wys(w), x = -Math.round(w / 2);
-    if (w === FW) return g.drawImage(img.det, kl * FW, rzad * FH, FW, FH, x, 0, FW, FH);
-    let y = rzad * (h + 2);
-    for (let v = MALA; v < w; v += 2) y += 3 * (wys(v) + 2);
-    g.drawImage(img.detMale, kl * (w + 2), y, w + 2, h + 2, x - 1, -1, w + 2, h + 2);
-  }
   function postac() {
     if (film || sc().bezPostaci || S.siedzi) return;
-    const a = sc().arkusz, k = a ? skala(S.y) : naSzerokosc(skala(S.y)) / FW, rzad = S.kier === "przod" ? 1 : S.kier === "tyl" ? 2 : 0, mowi = mowa && mowa.kto === "ja" && Math.floor(performance.now() / 260) % 5 < 3;
-    const kl = cel ? 1 + Math.floor(dyst * 8) % 8 : mowi ? 9 : 0, w = Math.round(FW * k), h = Math.round(FH * k), x = Math.round(S.x), y = Math.round(S.y - STOPY * k);
-    g.fillStyle = "rgba(12,7,26,.55)";
-    const cw = Math.max(5, 19 * k), ch = Math.max(2, 5 * k);
-    for (let j = -Math.ceil(ch); j <= ch; j++)
-      for (let i = -Math.ceil(cw); i <= cw; i++) {
-        const r = (i / cw) ** 2 + (j / ch) ** 2;
-        if (r < 0.55 || r < 1 && (x + i + Math.round(S.y) + j) % 2 === 0) g.fillRect(x + i, Math.round(S.y) + j, 1, 1);
-      }
-    g.save();
-    g.translate(x, y);
-    if (S.kier === "prawo") g.scale(-1, 1);
-    if (a && jest(a)) g.drawImage(img[a], kl * w, rzad * h, w, h, -Math.round(w / 2), 0, w, h);
-    else if (jest("det") && jest("detMale")) klatka(kl, rzad, w);
-    g.restore();
-    g.imageSmoothingEnabled = false;
+    const mowi = mowa && mowa.kto === "ja" && Math.floor(performance.now() / 260) % 5 < 3, kl = cel ? 1 + Math.floor(dyst * 8) % 8 : mowi ? 9 : 0;
+    rysujDetektywa(g, { det: img.det, male: img.detMale, duzy: img.detBiuro }, S.x, S.y, skala(S.y), S.kier, kl);
   }
   var krople = Array.from({ length: 70 }, () => ({ x: Math.random() * 340, y: Math.random() * SH, v: 190 + Math.random() * 170 }));
   function deszcz(dt) {
@@ -394,7 +491,11 @@
     g.fillRect(0, SH, W, H - SH);
     if (przelot) return;
     if (opcje) {
-      opcje.forEach((o, i) => pisz(o.l, 5, SH - 2 + i * 15, pod === o ? K.zloto : K.mieta));
+      opcje.forEach((o, i) => o.r || pisz(o.l, 5, SH - 2 + i * 15, pod === o ? K.zloto : K.mieta));
+      return;
+    }
+    if (przygaszone) {
+      przygaszone.forEach((l, i) => pisz(l, 5, SH - 2 + i * 15, K.szary));
       return;
     }
     if (napis) {
@@ -518,7 +619,11 @@
     g.beginPath();
     sc().podloga.forEach((p) => g.lineTo(...p));
     g.closePath();
-    g.fill();
+    for (const o of sc().przeszkody || []) {
+      o.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p));
+      g.closePath();
+    }
+    g.fill("evenodd");
     for (const m of miejscaTu()) {
       g.strokeStyle = "#ff78d6";
       g.lineWidth = 1;
@@ -531,18 +636,6 @@
     g.restore();
     pisz(`x${S.x.toFixed(0)} y${S.y.toFixed(0)} ${S.kier} ${fps.toFixed(0)}fps`, 2, 0, "#fff", { obrys: true });
     lam("flagi: " + (Object.keys(S.flagi).join(", ") || "brak"), 312).forEach((l, i) => pisz(l, 2, 14 + i * 14, "#fff", { obrys: true }));
-  }
-  function naPodloge(x, y) {
-    let wew = false, best = [1e9, x, y];
-    const P = sc().podloga;
-    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
-      const [ax, ay] = P[j], [bx, by] = P[i];
-      if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) wew = !wew;
-      const u = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
-      const qx = ax + u * (bx - ax), qy = ay + u * (by - ay), d = Math.hypot(x - qx, y - qy);
-      if (d < best[0]) best = [d, qx, qy];
-    }
-    return wew ? [x, y] : [best[1], best[2]];
   }
   var krokDo = (x, y) => new Promise((r) => {
     cel = {
@@ -557,9 +650,8 @@
   async function idz(x, y) {
     if (sc().bezPostaci) return true;
     if (cel) cel.ok(false);
-    [x, y] = naPodloge(x, y);
-    for (const p of sc().droga?.([S.x, S.y], [x, y]) || []) if (!await krokDo(...p)) return false;
-    return krokDo(x, y);
+    for (const p of trasa(sc(), [S.x, S.y], [x, y])) if (!await krokDo(...p)) return false;
+    return true;
   }
   var krok = 0;
   function ruch(dt) {
@@ -597,6 +689,14 @@
   }
   var ja = (t) => powiedz("ja", t);
   var czekaj = (ms) => new Promise((r) => setTimeout(r, ms));
+  var czekajKlik = (ms) => new Promise((r) => {
+    const koniec2 = (caly) => {
+      clearTimeout(z);
+      pomin = null;
+      r(caly);
+    }, z = setTimeout(() => koniec2(true), ms);
+    pomin = () => koniec2(false);
+  });
   var zaslon = (v) => {
     czarno = v;
   };
@@ -612,12 +712,13 @@
       await czekaj(45);
     }
   }
-  function wybierz(lista) {
+  function wybierz(lista, pola = []) {
     return new Promise((r) => {
-      opcje = lista.map((l, i) => ({
-        l,
+      opcje = [...lista.map((l) => ({ l })), ...pola].map((o, i) => ({
+        ...o,
         wybor: () => {
           opcje = null;
+          przygaszone = trzyma ? lista : null;
           pod = null;
           przyciski();
           r(i);
@@ -626,9 +727,14 @@
       przyciski();
     });
   }
-  async function test(nazwa, cecha, prog) {
+  var trzymajOpcje = (v) => {
+    trzyma = v;
+    przygaszone = null;
+  };
+  var wskazana = () => pod?.l;
+  async function test(nazwa2, cecha, prog) {
     const [a, b] = gra.kosci.length > 1 ? gra.kosci.splice(0, 2) : [0, 0].map(() => 1 + Math.floor(Math.random() * 6)), ok = a + b + cecha >= prog;
-    napis = [`${nazwa} ${cecha} + rzut ${a} i ${b} = ${a + b + cecha}`, `Potrzeba ${prog}. ${ok ? "Udało się!" : "Klapa."}`, ok];
+    napis = [`${nazwa2} ${cecha} + rzut ${a} i ${b} = ${a + b + cecha}`, `Potrzeba ${prog}. ${ok ? "Udało się!" : "Klapa."}`, ok];
     $("glos").textContent = napis.join(". ");
     await new Promise((r) => {
       const k = () => {
@@ -656,13 +762,30 @@
     przyciski();
   }
   async function zmienScene(scena, x, y, kier, zGory = 0) {
-    await sciemnij(6);
+    const w = T.SCENY[scena].wejscie;
+    x ??= w.p[0];
+    y ??= w.p[1];
+    kier ??= w.kier;
+    if (czarno < 1) await sciemnij(6);
     Object.assign(S, { scena, x, y, kier });
     kamera = zGory;
     kameraNa(null);
     przyciski();
     nastroj(tloDzwieku());
     await rozjasnij(6);
+  }
+  var wejscieSceny = () => sc().wejscie.p;
+  var TYLEM = { przod: "tyl", tyl: "przod", lewo: "prawo", prawo: "lewo" };
+  async function przejdz(id, przy, kier) {
+    const s = T.SCENY[id];
+    if (!s) return ja(`Tam nic nie ma. Dosłownie: brakuje sceny „${id}”.`);
+    const pierwszy2 = !S.byl.includes(id), m = przy && s.miejsca.find((m2) => m2.id === przy);
+    if (pierwszy2) S.byl.push(id);
+    if (m) return zmienScene(id, ...naPodloge(s, ...punktPrzy(m)), kier || m.kier && TYLEM[m.kier]);
+    if (s.wchodzi) return s.wchodzi();
+    const zGory = pierwszy2 && s.zjazd ? 1 : 0;
+    await zmienScene(id, void 0, void 0, kier, zGory);
+    if (zGory) await zjazd();
   }
   var zacznijFilm = () => {
     film = { k: 0, n: 62, do: 0, v: 0, ok: null };
@@ -675,13 +798,15 @@
   });
   function zdanie() {
     const o = pod, f = pod?.f;
+    if (czas === "idz" && sc().bezPostaci && !(o && "wyjscie" in o)) return f ? zCzas(sugestia(), f) : "Wybierz, co obejrzeć z bliska";
     if (czas === "idz") return f ? `Idź do ${f.d}` : "Idź";
     if (pierwszy) {
       const p = T.RZECZY[pierwszy].f, z = f && o?.id !== pierwszy ? f : null;
       return czas === "daj" ? `Daj ${p.b} ${z ? z.c : "…"}` : `Użyj ${p.d} ${z ? z.n : "z…"}`;
     }
-    return NAZWA[czas] + (f ? " " + f[czas === "uzyj" || czas === "mow" ? "d" : "b"] : "");
+    return zCzas(czas, f);
   }
+  var zCzas = (v, f) => NAZWA[v] + (f ? " " + f[v === "uzyj" || v === "mow" ? "d" : "b"] : "");
   var sugestia = () => czas === "idz" && pod && pod.f ? pod.domysl || "obejrzyj" : null;
   function wybierzCzas(id) {
     if (zajete || karta) return;
@@ -704,6 +829,7 @@
     } finally {
       zajete = false;
       opcje = null;
+      trzymajOpcje(false);
       reset();
       przyciski();
     }
@@ -733,8 +859,10 @@
     const v = czas;
     return akcja(() => v === "wez" ? powiedz("ja", "Już to mam. Taki jestem szybki.") : odmowa(v));
   }
+  var punktPrzy = (m) => m.stan || [m.r[0] + m.r[2] / 2, m.r[1] + m.r[3]];
   async function klikMiejsce(m, domyslnie = false) {
     if (zajete) return;
+    if (sc().bezPostaci && czas === "idz" && !m.wyjscie) domyslnie = true;
     let v = domyslnie ? m.domysl || "obejrzyj" : czas;
     const z = domyslnie ? null : pierwszy;
     if (v === "daj" && !z) {
@@ -746,8 +874,7 @@
       if (cel) cel.ok(false);
       return akcja(() => m.obejrzyj ? m.obejrzyj() : odmowa(v));
     }
-    const st = m.stan || [m.r[0] + m.r[2] / 2, m.r[1] + m.r[3]];
-    if (!await idz(...st)) return;
+    if (!await idz(...punktPrzy(m))) return;
     if (m.kier) S.kier = m.kier;
     if (zajete) return;
     if (v === "idz") {
@@ -766,9 +893,9 @@
   }
   var miejscaTu = () => sc().miejsca.filter((m) => !m.gdy || m.gdy());
   var ostatni = [void 0, 0];
-  function guzik(r, nazwa, f, co, prawy) {
+  function guzik(r, nazwa2, f, co, prawy) {
     const b = document.createElement("button");
-    b.setAttribute("aria-label", nazwa);
+    b.setAttribute("aria-label", nazwa2);
     b.style.cssText = `left:${r[0] / W * 100}%;top:${r[1] / H * 100}%;width:${r[2] / W * 100}%;height:${r[3] / H * 100}%`;
     b.onclick = (e) => {
       e.stopPropagation();
@@ -803,7 +930,7 @@
       return;
     }
     if (opcje) {
-      opcje.forEach((o, i) => guzik([2, SH + 1 + i * 15, 316, 15], o.l, o.wybor, o));
+      opcje.forEach((o, i) => guzik(o.r || [2, SH + 1 + i * 15, 316, 15], o.l, o.wybor, o));
       ui.firstChild.focus({ preventScroll: true });
       pod = null;
       return;
@@ -894,6 +1021,10 @@
     root.style.width = Math.min(w, W * s) + "px";
     root.style.height = Math.min(w, W * s) * H / W + "px";
   }
+  function zacznijOd(id) {
+    zaslon(1);
+    akcja(() => przejdz(id));
+  }
   function uruchom(tresc, dane) {
     T = tresc;
     const prz = (id, f) => $(id).onclick = () => {
@@ -953,7 +1084,7 @@
           r();
         }
       }
-      if (sc().rysowana || jest(S.scena)) rysuj(n / 1e3, dt);
+      if (sc().rysowana || obraz(S.scena)) rysuj(n / 1e3, dt);
       requestAnimationFrame(petla);
     })(p);
   }
@@ -1009,71 +1140,16 @@
     maszyna: { kolor: "#70ece0", p: [100, 62] }
   };
 
-  // gra/src/sceny/komputer.ts
-  async function doKomputera() {
-    await zmienScene("komputer", 0, 0, "tyl");
-    if (!F().komputer) {
-      F().komputer = 1;
-      await ja("Mój komputer. Ma więcej lat niż dowodów.");
-    }
-  }
-  var odKomputera = () => zmienScene("biuro", 306, 202, "tyl");
-  var EKRAN = [84, 26, 152, 104];
-  var komputer = {
-    bezPostaci: true,
-    rysowana: true,
-    dzwiek: "biuro",
-    glos: [160, 206],
-    podloga: [[0, 215], [320, 215], [320, 216]],
-    skala: () => 1.2,
-    tlo(t) {
-      const [x, y, w, h] = EKRAN, r = (a, b, c, d, k) => {
-        g.fillStyle = k;
-        g.fillRect(a, b, c, d);
-      };
-      if (jest("komputer")) g.drawImage(img.komputer, 0, 0);
-      else {
-        r(0, 0, 320, 150, "#191433");
-        for (let i = 0; i < 320; i += 16) r(i, 0, 2, 150, "#120e27");
-        r(0, 150, 320, 66, "#4a2a2c");
-        r(0, 150, 320, 3, "#8a5038");
-        for (let i = 162; i < 216; i += 13) r(0, i, 320, 1, "#3a2026");
-        r(x - 20, y - 16, w + 40, h + 42, "#0e0916");
-        r(x - 18, y - 14, w + 36, h + 38, "#8c8a9a");
-        r(x - 18, y - 14, w + 36, 3, "#b9b6c4");
-        r(x - 8, y - 6, w + 16, h + 12, "#2c2838");
-        r(x + w - 10, y + h + 12, 10, 5, "#ffd66e");
-        r(x, y + h + 12, 60, 4, "#4c485c");
-        r(76, 168, 168, 32, "#0e0916");
-        r(78, 170, 164, 28, "#77748a");
-        for (let j = 0; j < 3; j++) for (let i = 0; i < 13; i++) r(82 + i * 12, 173 + j * 8, 10, 6, "#c9c6d2");
-      }
-      r(x, y, w, h, "#0b2415");
-      const L = ["CASE FILES", "CLOSE-UP ART: PENDING", "", "> " + (Math.sin(t * 6) > 0 ? "_" : "")];
-      L.forEach((l, i) => pisz(l, x + 8, y + 8 + i * 18, "#6dff9a"));
-      g.fillStyle = "rgba(4,20,10,.35)";
-      for (let i = y; i < y + h; i += 2) g.fillRect(x, i, w, 1);
-    },
-    miejsca: [
-      { n: "Odejdź od biurka", f: f4("odejście od biurka", "biura", "biurku", "z biurkiem"), r: [0, 0, 60, 216], domysl: "otworz", wyjscie: odKomputera, otworz: odKomputera, uzyj: odKomputera, obejrzyj: () => ja("Tam jest reszta biura. Też nie zachwyca.") },
-      { n: "Ekran", f: f4("ekran", "ekranu", "ekranowi", "z ekranem"), r: EKRAN, domysl: "obejrzyj", obejrzyj: () => ja("„Pending”. Czyli czekamy. Moje akta też tak mówią o mnie."), uzyj: () => ja("Akta, poczta, hasła. Wszystko kiedyś tu będzie. Na razie jest kursor.") },
-      { n: "Klawiatura", f: f4("klawiaturę", "klawiatury", "klawiaturze", "z klawiaturą"), r: [76, 168, 168, 32], domysl: "uzyj", obejrzyj: () => ja("Brakuje litery „ż”. Dlatego w raportach nikt nie żyje."), uzyj: () => {
-        ton(700, 0.05);
-        return ja("Klik. Najszybszy postęp w śledztwie od miesiąca.");
-      } }
-    ]
-  };
-
   // gra/src/sceny/biuro.ts
-  async function doBiura() {
-    await zmienScene("biuro", 48, 196, "prawo");
+  async function wchodzi() {
+    await zmienScene("biuro");
     if (!F().biuro) {
       F().biuro = 1;
       await ja("Biuro. Dom z dala od domu. Domu nie mam, więc po prostu dom.");
       await ja("Ktoś siedzi w fotelu. Drzwi były zamknięte. Chyba.");
     }
   }
-  var zBiura = () => zmienScene("ulica", 204, 147, "przod");
+  var doKomputera = () => przejdz("komputer");
   var siadaj = async (v) => {
     await sciemnij(4);
     S.siedzi = v;
@@ -1116,16 +1192,8 @@
     }
   }
   var biuro = {
-    szer: 378,
-    arkusz: "detBiuro",
+    wchodzi,
     glos: [116, 97],
-    podloga: [[12, 205], [42, 185], [80, 183], [225, 184], [242, 190], [284, 196], [338, 199], [340, 212], [284, 212], [280, 202], [226, 193], [78, 192], [74, 211], [12, 211]],
-    skala: () => 1.2,
-    // Między fotelami a ścianą jest wąskie przejście, więc trasa idzie przez jego końce.
-    droga: ([ax], [bx]) => {
-      const P = [[76, 188], [226, 189], [283, 199]], d = ax < bx, p = P.filter(([x]) => d ? x > ax + 1 && x < bx - 1 : x < ax - 1 && x > bx + 1);
-      return d ? p : p.reverse();
-    },
     tlo(t) {
       g.drawImage(img.biuro, 0, 0);
       if (RUCH) {
@@ -1158,28 +1226,17 @@
       } }];
       return jest("biuroPrzod") && jest("biuroOparcia") && jest("siedza") ? o : [];
     },
-    miejsca: [
-      { n: "Drzwi na ulicę", f: f4("drzwi na ulicę", "drzwi na ulicę", "drzwiom", "z drzwiami"), r: [9, 26, 37, 172], stan: [40, 194], kier: "lewo", domysl: "otworz", wyjscie: zBiura, otworz: zBiura, uzyj: zBiura, obejrzyj: () => ja("Szyba jest mleczna. Klientów widać dopiero, gdy jest za późno."), zamknij: () => ja("Zamknięte. Nikomu to dotąd nie przeszkodziło.") },
-      { n: "Okno", f: f4("okno", "okna", "oknu", "z oknem"), r: [122, 36, 157, 82], stan: [178, 187], kier: "tyl", obejrzyj: () => ja("Widok na mur. Dopłaciłem za niego."), otworz: () => ja("Wtedy wejdzie deszcz. Na razie wchodzi tylko sufitem.") },
-      { n: "Wieszak", f: f4("wieszak", "wieszaka", "wieszakowi", "z wieszakiem"), r: [57, 54, 30, 124], stan: [70, 189], kier: "tyl", obejrzyj: () => ja("Płaszcz na zmianę. Identyczny. Lubię mieć styl."), wez: () => ja("Jeden płaszcz na raz. Dwa to już przebranie.") },
-      { n: "Telewizor", f: f4("telewizor", "telewizora", "telewizorowi", "z telewizorem"), r: [87, 73, 33, 28], stan: [104, 187], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Jeden kanał. Nadaje deszcz. Mam to samo za oknem."), uzyj: () => ja("Włączony. Teraz szumi na dwa głosy.") },
-      { n: "Szafa na akta", f: f4("szafę na akta", "szafy na akta", "szafie na akta", "z szafą na akta"), r: [96, 101, 30, 34], stan: [112, 187], kier: "tyl", domysl: "otworz", obejrzyj: () => ja("Sprawy zamknięte, sprawy otwarte i kanapka."), otworz: () => ja("Kanapka też jest już sprawą zamkniętą.") },
-      { n: "Tablica tropów", f: f4("tablicę tropów", "tablicy tropów", "tablicy tropów", "z tablicą tropów"), r: [285, 66, 56, 32], stan: [300, 202], kier: "tyl", obejrzyj: () => ja("Wszystko łączy czerwona nitka. Dosłownie, bo pinezki się skończyły.") },
-      { n: "Skrzynka z bezpiecznikami", f: f4("skrzynkę z bezpiecznikami", "skrzynki z bezpiecznikami", "skrzynce", "ze skrzynką"), r: [354, 56, 17, 26], stan: [334, 204], kier: "prawo", obejrzyj: () => ja("Bezpieczniki. Najbardziej optymistyczna nazwa w tym pokoju.") },
-      { n: "Biurko", f: f4("biurko", "biurka", "biurku", "z biurkiem"), r: [280, 132, 66, 58], stan: [306, 202], kier: "tyl", domysl: "otworz", obejrzyj: () => ja("Biurko. Pod papierami podobno jest blat."), otworz: () => ja("Szuflada się zacina. Ma to po mnie."), uzyj: () => doKomputera() },
-      { n: "Lampa", f: f4("lampę", "lampy", "lampie", "z lampą"), r: [247, 102, 24, 28], stan: [292, 200], kier: "lewo", obejrzyj: () => ja("Zielona lampa. Każdy detektyw taką ma. Wydają razem z cynizmem.") },
-      { n: "Telefon", f: f4("telefon", "telefonu", "telefonowi", "z telefonem"), r: [282, 110, 23, 21], stan: [294, 201], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Milczy. Mamy podobne charaktery."), uzyj: () => ja("Sygnał jest. Tylko nie mam do kogo.") },
-      { n: "Komputer", f: f4("komputer", "komputera", "komputerowi", "z komputerem"), r: [306, 97, 56, 35], stan: [306, 202], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Świeci na zielono. Lekarz mówił, że ja też."), uzyj: () => doKomputera(), otworz: () => doKomputera() },
-      { n: "Wiadro", f: f4("wiadro", "wiadra", "wiadru", "z wiadrem"), r: [346, 155, 28, 50], stan: [336, 206], kier: "prawo", obejrzyj: () => ja("Dach przecieka. Wiadro to najtrwalszy element umowy najmu."), wez: () => ja("Wtedy zamiast wiadra będę miał jezioro.") },
-      { n: "Mój fotel", f: f4("mój fotel", "mojego fotela", "mojemu fotelowi", "z moim fotelem"), r: [76, 135, 76, 78], stan: [100, 188], kier: "przod", domysl: "uzyj", obejrzyj: () => ja("Mój fotel. Zna moje plecy lepiej niż lekarz."), uzyj: rozmowa },
-      { n: "Klient", f: f4("klienta", "klienta", "klientowi", "z klientem"), r: [202, 98, 76, 115], stan: [160, 188], kier: "prawo", osoba: 1, domysl: "mow", obejrzyj: () => ja("Zarys człowieka ze znakiem zapytania. Typowy klient, tylko bardziej szczery."), mow: rozmowa, pchnij: () => powiedz("klient", "Proszę nie. Jestem tylko tymczasowo.") },
-      { n: "Stolik", f: f4("stolik", "stolika", "stolikowi", "ze stolikiem"), r: [154, 158, 47, 50], stan: [178, 188], kier: "przod", obejrzyj: () => ja("Popielniczka i jedna szklanka. Dla klienta. Ja piję z butelki."), wez: () => ja("Szklanka zostaje. To cała zastawa.") }
-    ]
+    miejsca: {
+      "biurko": { uzyj: doKomputera },
+      "komputer": { uzyj: doKomputera, otworz: doKomputera },
+      "moj-fotel": { uzyj: rozmowa },
+      "klient": { mow: rozmowa, pchnij: () => powiedz("klient", "Proszę nie. Jestem tylko tymczasowo.") }
+    }
   };
 
   // gra/src/sceny/klinika.ts
-  async function doKliniki() {
-    await zmienScene("klinika", 268, 208, "lewo");
+  async function wchodzi2() {
+    await zmienScene("klinika");
     if (!F().klinika) {
       F().klinika = 1;
       await ja(F().prad ? "Klinika." : "Klinika uliczna. Leczą wszystko. Czasem nawet to, z czym przyszedłeś.");
@@ -1233,11 +1290,8 @@
       await ja("Przepustka działa. W systemie figuruję jako pies. Bywałem gorzej opisywany.");
     }
   };
-  var doOkienka = () => zmienScene("recepcja", 52, 191, "prawo");
   var klinika = {
-    podloga: [[8, 172], [76, 172], [100, 186], [168, 214], [196, 214], [226, 192], [238, 174], [316, 174], [316, 215], [8, 215]],
-    skala: (y) => 1 + (y - 210) * 45e-4,
-    droga: ([ax], [bx]) => ax < 172 && bx > 192 || ax > 192 && bx < 172 ? ax < bx ? [[168, 214], [196, 214]] : [[196, 214], [168, 214]] : [],
+    wchodzi: wchodzi2,
     tlo(t) {
       g.drawImage(F().prad ? img.klinika : img.klinikaOff, 0, 0);
       if (!F().kubek && jest("kubek")) g.drawImage(img.kubek, 106, 172);
@@ -1251,21 +1305,21 @@
         g.fillRect(80, 6 + Math.floor(t * 9) % 36, 32, 1);
       }
     },
-    miejsca: [
-      { n: "Monitory", f: f4("monitory", "monitorów", "monitorom", "z monitorami"), r: [48, 0, 104, 47], stan: [60, 178], kier: "tyl", obejrzyj: () => ja(F().prad ? "Pełno wykresów. Wszystkie w dół. Czyli standard." : "Ciemne. Nawet monitory mają tu wolne.") },
-      { n: "Podejrzana maszyna", f: f4("podejrzaną maszynę", "podejrzanej maszyny", "podejrzanej maszynie", "z podejrzaną maszyną"), r: [22, 50, 126, 62], stan: [70, 180], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Rezonans bez kolejki? To na pewno pułapka."), uzyj: wjazd, wez: () => ja("Noszę szeroki płaszcz. Nie aż tak."), mow: async () => {
+    miejsca: {
+      "monitory": { obejrzyj: () => ja(F().prad ? "Pełno wykresów. Wszystkie w dół. Czyli standard." : "Ciemne. Nawet monitory mają tu wolne.") },
+      "podejrzana-maszyna": { uzyj: wjazd, mow: async () => {
         await ja("Dzień dobry.");
         if (F().prad) await powiedz("maszyna", "PLEASE LIE DOWN.");
         else await ja("Nieprzytomna. Znam ten stan.");
       }, rzecz: { przepustka: () => ja("Szczeliny brak. „Scan holder”. Chce posiadacza, nie papieru.") } },
-      { n: "Leżanka", f: f4("leżankę", "leżanki", "leżance", "z leżanką"), r: [100, 112, 146, 52], stan: [250, 190], kier: "lewo", domysl: "uzyj", obejrzyj: () => ja("Leżanka z pasami. Pasy to nigdy nie jest dobry znak."), uzyj: wjazd, ciagnij: () => ja("Wyjeżdża tylko z pacjentem. Sprytne."), pchnij: () => ja("Wjeżdża tylko z pacjentem. Niepokojące.") },
-      { n: "Kubek", gdy: () => !F().kubek, f: f4("kubek", "kubka", "kubkowi", "z kubkiem"), r: [108, 172, 17, 20], stan: [98, 206], kier: "prawo", domysl: "wez", obejrzyj: () => ja("Kubek kawy. Zimna. Ktoś wyszedł w pośpiechu albo ze smakiem."), wez: async () => {
+      "lezanka": { uzyj: wjazd },
+      "kubek": { gdy: () => !F().kubek, wez: async () => {
         F().kubek = 1;
         daj("kubek");
         await ja("Dowód rzeczowy. Albo śniadanie.");
-      }, uzyj: () => ja("Z podłogi? Dopiero południe.") },
-      { n: "Skrzynka z prądem", f: f4("skrzynkę z prądem", "skrzynki z prądem", "skrzynce", "ze skrzynką z prądem"), r: [174, 64, 18, 36], stan: [236, 178], kier: "lewo", domysl: "otworz", obejrzyj: () => ja(F().prad ? "Świeci. Wszystko pod kontrolą, tylko nie moją." : "Skrzynka z klawiaturą. Cztery cyfry dzielą mnie od prądu."), otworz: wlacz, uzyj: wlacz, pchnij: wlacz, zamknij: () => ja("Lepiej niech zostanie, jak jest."), rzecz: { notatka: wlacz, zapalniczka: () => ja("Ogień i prąd. Klasyka ostatnich słów.") } },
-      { n: "Szafka", f: f4("szafkę", "szafki", "szafce", "z szafką"), r: [252, 58, 36, 106], stan: [262, 180], kier: "tyl", domysl: "otworz", obejrzyj: () => ja("Szafka na kółkach. Lekarze też czasem muszą uciekać."), otworz: async () => {
+      } },
+      "skrzynka-z-pradem": { obejrzyj: () => ja(F().prad ? "Świeci. Wszystko pod kontrolą, tylko nie moją." : "Skrzynka z klawiaturą. Cztery cyfry dzielą mnie od prądu."), otworz: wlacz, uzyj: wlacz, pchnij: wlacz, rzecz: { notatka: wlacz, zapalniczka: () => ja("Ogień i prąd. Klasyka ostatnich słów.") } },
+      "szafka": { otworz: async () => {
         if (F().szafka) return ja("Już otwarta. Nadal rozczarowuje.");
         F().szafka = 1;
         await ja("Pusto. Nawet kurz miał lepsze plany.");
@@ -1273,10 +1327,402 @@
         if (!F().szafka) return ja("Jest zamknięta.");
         F().szafka = 0;
         await ja("Zamknięte. Porządek musi być.");
-      }, pchnij: () => ja("Kółka piszczą. Ktoś by usłyszał, gdyby ktoś tu był.") },
-      { n: "Drzwi do recepcji", f: f4("drzwi do recepcji", "drzwi do recepcji", "drzwiom do recepcji", "z drzwiami do recepcji"), r: [290, 50, 30, 118], stan: [302, 182], kier: "tyl", domysl: "otworz", wyjscie: doOkienka, otworz: doOkienka, uzyj: doOkienka, obejrzyj: () => ja("Wyjście. Najzdrowsza część kliniki.") },
-      { n: "Kable", f: f4("kable", "kabli", "kablom", "z kablami"), r: [156, 0, 92, 46], stan: [246, 184], kier: "tyl", obejrzyj: () => ja("Kable z sufitu. Instalację robił ktoś z wyobraźnią."), ciagnij: () => ja("Ciągnąć za kable w klinice? Mam jeszcze jakieś plany na życie.") }
-    ]
+      } }
+    }
+  };
+
+  // gra/src/terminal.ts
+  var NAJAZD = 11;
+  var BIURKO = { x: 109, y: 47, dx: 6, dy: 9, wierszy: 8, szklo: [160, 84, 63, 47] };
+  var ZBLIZENIE = { x: 51, y: 30, dx: 7, dy: 16, wierszy: 9, szklo: [160, 108, 126, 95] };
+  var wiersze = ["READY.", "> "];
+  var klatka = 0;
+  var obraz2 = null;
+  var blysk = null;
+  var LITERY = "000000000000005F00000007000700147F147F14242A7F2A12231308646236495620500008070300001C2241000041221C002A1C7F1C2A08083E080800807030000808080808000060600020100804023E5149453E00427F400072494949462141494D331814127F1027454545393C4A49493141211109073649494936464949291E0000140000004034000000081422411414141414004122140802015909063E415D594E7C1211127C7F494949363E414141227F4141413E7F494949417F090909013E414151737F0808087F00417F41002040413F017F081422417F404040407F021C027F7F0408107F3E4141413E7F090909063E4151215E7F09192946264949493203017F01033F4040403F1F2040201F3F4038403F631408146303047804036159494D43007F4141410204081020004141417F04020102044040404040";
+  var pamiec2 = /* @__PURE__ */ new Map();
+  function litera(c, duza) {
+    const klucz = c + duza, gotowa = pamiec2.get(klucz);
+    if (gotowa) return gotowa;
+    const o = document.createElement("canvas"), q = o.getContext("2d"), nr = c.charCodeAt(0) - 32, k = duza ? 2 : 1, rzadka = duza && "MW".includes(c);
+    o.width = 9;
+    o.height = 20;
+    const rysuj3 = (dx, dy) => {
+      for (let x = 0; x < 5; x++) {
+        const kol = parseInt(LITERY.slice((nr * 5 + x) * 2, (nr * 5 + x) * 2 + 2) || "0", 16);
+        for (let y = 0; y < 8; y++) if (kol >> y & 1) q.fillRect(1 + x + dx + (rzadka && x > 2 ? 1 : 0), 1 + y * k + dy, rzadka && x !== 2 ? 1 : k, k);
+      }
+    };
+    q.fillStyle = "rgba(70,255,150,.13)";
+    for (const [a, b] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1]
+    ])
+      rysuj3(a, b);
+    q.fillStyle = "#7dffa6";
+    rysuj3(0, 0);
+    pamiec2.set(klucz, o);
+    return o;
+  }
+  var napisz = (t, x, y, duzy2 = false) => [...t].forEach((c, i) => c !== " " && g.drawImage(litera(c, duzy2), x + i * (duzy2 ? 7 : 6) - 1, y - 1));
+  var pokazObraz = (f) => {
+    obraz2 = f;
+  };
+  var polSzer = ([, y0, a, b], y) => Math.round(a * (1 - Math.min(1, Math.abs((y - y0) / b)) ** 4.2) ** (1 / 4.2));
+  function rysujKomputer(t) {
+    g.drawImage(img.komputer, 0, 0);
+    if (!F().ekran && blysk === null || !jest("komputerNajazd")) return;
+    const v = klatka ? ZBLIZENIE : BIURKO, [cx, cy, , b] = v.szklo;
+    if (blysk !== null && blysk < 1) {
+      const h = Math.max(1, Math.round(b * Math.max(0, blysk * 2 - 1))), w = Math.min(1, blysk * 2);
+      for (let y = cy - h; y < cy + h; y++) {
+        const s = Math.round(polSzer(v.szklo, y) * w);
+        g.fillStyle = Math.abs(y - cy) < 2 ? "#e4ffe9" : "#3f9a62";
+        g.fillRect(cx - s, y, 2 * s, 1);
+      }
+      return;
+    }
+    g.drawImage(img.komputerNajazd, 0, klatka * SH, W, SH, 0, 0, W, SH);
+    if (klatka && klatka < NAJAZD - 1) return;
+    const widac = wiersze.slice(-v.wierszy);
+    if (klatka && obraz2) obraz2();
+    else widac.forEach((l, j) => napisz(l, v.x, v.y + j * v.dy, !!klatka));
+    if (!(klatka && obraz2) && t % 1 < 0.55) {
+      g.fillStyle = "#7dffa6";
+      g.fillRect(v.x + widac[widac.length - 1].length * v.dx, v.y + (widac.length - 1) * v.dy, v.dx - 1, v.dy - 2);
+    }
+    const pas = RUCH ? cy - b + t * 26 % (2 * b + 40) - 20 : -99;
+    for (let y = cy - b; y < cy + b; y++) {
+      const s = polSzer(v.szklo, y);
+      if (y % 2) {
+        g.fillStyle = "rgba(2,16,9,.3)";
+        g.fillRect(cx - s, y, 2 * s, 1);
+      }
+      if (Math.abs(y - pas) < 9) {
+        g.fillStyle = "rgba(120,255,170,.06)";
+        g.fillRect(cx - s, y, 2 * s, 1);
+      }
+    }
+    if (RUCH && Math.sin(t * 31) + Math.sin(t * 7.3) > 1.7) {
+      g.fillStyle = "rgba(140,255,180,.05)";
+      for (let y = cy - b; y < cy + b; y++) g.fillRect(cx - polSzer(v.szklo, y), y, 2 * polSzer(v.szklo, y), 1);
+    }
+  }
+  var wyczysc = () => {
+    wiersze = [""];
+  };
+  async function wypisz(nowe, ms = 18) {
+    let czeka = true;
+    for (const l of nowe) {
+      if (wiersze[wiersze.length - 1]) wiersze.push("");
+      for (const c of l) {
+        wiersze[wiersze.length - 1] += c;
+        if (czeka && c !== " ") {
+          ton(1500, 0.012, 8e-3);
+          czeka = await czekajKlik(ms);
+        }
+      }
+    }
+  }
+  async function wpisz(polecenie) {
+    let czeka = true;
+    for (const c of polecenie) {
+      wiersze[wiersze.length - 1] += c;
+      if (!czeka) continue;
+      ton(420 + Math.random() * 160, 0.03, 0.025);
+      czeka = await czekajKlik(70 + Math.random() * 60);
+    }
+    await czekajKlik(250);
+  }
+  var zacheta = () => {
+    if (wiersze[wiersze.length - 1]) wiersze.push("");
+    wiersze[wiersze.length - 1] = "> ";
+  };
+  async function stacja(ile = 7) {
+    for (let i = 0; i < ile; i++) {
+      ton(i % 3 ? 95 : 140, 0.07, 0.05, "sawtooth", 70);
+      if (!await czekajKlik(110)) return;
+    }
+  }
+  async function przejscie(ms, f) {
+    const t0 = performance.now();
+    for (; ; ) {
+      const u = RUCH ? Math.min(1, (performance.now() - t0) / ms) : 1;
+      f(u);
+      if (u === 1 || !await czekajKlik(16)) break;
+    }
+    f(1);
+  }
+  async function zapal() {
+    wyczysc();
+    klatka = 0;
+    ton(130, 0.07, 0.09, "square", 60);
+    blysk = 0;
+    await czekajKlik(220);
+    ton(900, 0.7, 0.012, "sine", 5200);
+    await przejscie(420, (u) => blysk = u);
+    F().ekran = 1;
+    blysk = null;
+  }
+  async function zgas() {
+    ton(130, 0.07, 0.09, "square", 50);
+    ton(3200, 0.35, 0.012, "sine", 300);
+    F().ekran = 0;
+    await przejscie(320, (u) => blysk = 1 - u);
+    blysk = null;
+  }
+  var najedz = () => przejscie(900, (u) => klatka = Math.round(u * (NAJAZD - 1)));
+  var odjedz = () => przejscie(700, (u) => klatka = Math.round((1 - u) * (NAJAZD - 1)));
+
+  // gra/src/sceny/statki.ts
+  var N = 8;
+  var POLE2 = 13;
+  var Y = 49;
+  var MOJA_X = 49;
+  var WROGA_X = 169;
+  var FLOTA = [4, 3, 3, 2, 2];
+  var losowy = (l) => l[Math.floor(Math.random() * l.length)];
+  var POLA = Array.from({ length: N * N }, (_, i) => i);
+  var nazwa = (p) => "ABCDEFGH"[p % N] + (Math.floor(p / N) + 1);
+  var obok = (p) => POLA.filter((q) => q !== p && Math.abs(q % N - p % N) < 2 && Math.abs(Math.floor(q / N) - Math.floor(p / N)) < 2);
+  var zatopiony = (b, s) => s.every((p) => b.strzaly.has(p));
+  var koniecFloty = (b) => b.statki.every((s) => zatopiony(b, s));
+  function rozstaw() {
+    for (; ; ) {
+      const statki2 = [], zajete2 = /* @__PURE__ */ new Set();
+      for (const dl of FLOTA) {
+        const mozliwe = POLA.flatMap((p) => [1, N].map((k) => Array.from({ length: dl }, (_, i) => p + i * k))).filter((s2) => s2[dl - 1] < N * N && (s2[1] - s2[0] === N || s2[0] % N + dl <= N) && !s2.some((p) => zajete2.has(p)));
+        if (!mozliwe.length) break;
+        const s = losowy(mozliwe);
+        statki2.push(s);
+        s.forEach((p) => [p, ...obok(p)].forEach((q) => zajete2.add(q)));
+      }
+      if (statki2.length === FLOTA.length) return { statki: statki2, strzaly: /* @__PURE__ */ new Set() };
+    }
+  }
+  function strzel(b, p) {
+    b.strzaly.add(p);
+    const s = b.statki.find((s2) => s2.includes(p));
+    if (!s) return "pudlo";
+    if (!zatopiony(b, s)) return "trafiony";
+    s.forEach((q) => obok(q).forEach((r) => b.strzaly.add(r)));
+    return "zatopiony";
+  }
+  function celuj(b) {
+    const wolne = POLA.filter((p) => !b.strzaly.has(p)), ranny = (b.statki.find((s) => !zatopiony(b, s) && s.some((p) => b.strzaly.has(p))) || []).filter((p) => b.strzaly.has(p)), wzdluz = (p, q) => ranny.length < 2 ? p % N === q % N || Math.floor(p / N) === Math.floor(q / N) : ranny[1] - ranny[0] < N && Math.floor(ranny[0] / N) === Math.floor(q / N) || ranny[0] % N === q % N && ranny[0] % N === ranny[1] % N, dobij = wolne.filter((q) => ranny.some((p) => obok(p).includes(q) && wzdluz(p, q)));
+    return losowy(dobij.length ? dobij : wolne);
+  }
+  var moja = rozstaw();
+  var wroga = rozstaw();
+  var stan = "";
+  var odkryte = false;
+  var cel2 = null;
+  var ramkaPola = (x0, p) => [x0 + p % N * POLE2, Y + Math.floor(p / N) * POLE2, POLE2, POLE2];
+  function plansza(b, x0, tytul, widac) {
+    const r = (x, y, w, h, a) => {
+      g.fillStyle = `rgba(125,255,166,${a})`;
+      g.fillRect(x, y, w, h);
+    };
+    napisz(tytul, x0 + Math.round((N * POLE2 - tytul.length * 6) / 2), Y - 22);
+    for (let i = 0; i < N; i++) {
+      napisz("ABCDEFGH"[i], x0 + i * POLE2 + 4, Y - 10);
+      napisz(String(i + 1), x0 - 8, Y + i * POLE2 + 3);
+    }
+    for (let i = 0; i <= N; i++) {
+      r(x0 + i * POLE2, Y, 1, N * POLE2 + 1, 0.22);
+      r(x0, Y + i * POLE2, N * POLE2, 1, 0.22);
+    }
+    for (const p of POLA) {
+      const [x, y] = ramkaPola(x0, p), s = b.statki.find((s2) => s2.includes(p)), bity = b.strzaly.has(p), wrak = s && zatopiony(b, s);
+      if (s && (widac || wrak)) r(x + 2, y + 2, 10, 10, wrak ? 0.3 : 0.6);
+      if (bity && !s) r(x + 6, y + 6, 2, 2, 0.7);
+      if (bity && s) for (let i = 0; i < 8; i++) {
+        g.fillStyle = widac && !wrak ? "#06200f" : "#c9ffd9";
+        g.fillRect(x + 3 + i, y + 3 + i, 1, 1);
+        g.fillRect(x + 10 - i, y + 3 + i, 1, 1);
+        g.fillRect(x + 3 + i, y + 2 + i, 1, 1);
+        g.fillRect(x + 10 - i, y + 2 + i, 1, 1);
+      }
+      if (cel2 && cel2[0] === x0 && cel2[1] === p || x0 === WROGA_X && wskazana() === nazwa(p)) {
+        r(x, y, POLE2 + 1, 1, 1);
+        r(x, y + POLE2, POLE2 + 1, 1, 1);
+        r(x, y, 1, POLE2, 1);
+        r(x + POLE2, y, 1, POLE2, 1);
+      }
+    }
+  }
+  function rysuj2() {
+    plansza(moja, MOJA_X, "YOUR FLEET", true);
+    plansza(wroga, WROGA_X, "ENEMY WATERS", odkryte);
+    napisz(stan, Math.round(160 - stan.length * 3.5), Y + N * POLE2 + 7, true);
+  }
+  var NAPIS = { pudlo: "MISS", trafiony: "HIT", zatopiony: "SUNK" };
+  async function salwa(b, x0, p, kto) {
+    cel2 = [x0, p];
+    stan = `${kto}: ${nazwa(p)}...`;
+    ton(1400, 0.3, 0.02, "sine", 300);
+    await czekajKlik(x0 === MOJA_X ? 550 : 320);
+    const w = strzel(b, p);
+    cel2 = null;
+    stan = `${kto}: ${nazwa(p)} ${NAPIS[w]}`;
+    if (w === "pudlo") ton(190, 0.12, 0.03, "sine", 90);
+    else ton(150, w === "zatopiony" ? 0.6 : 0.25, 0.09, "sawtooth", 40);
+    await czekajKlik(w === "zatopiony" ? 650 : 380);
+    return w;
+  }
+  var ZATOPILEM = ["Jeden mniej. Papierów do wypełnienia: zero.", "Na dno. Jak moje oszczędności.", "Zatopiony. Wreszcie coś domknąłem."];
+  var STRACILEM = ["To był mój ulubiony. Znałem go trzy minuty.", "Tonę. Dla odmiany nie w długach.", "Ten złom umie celować. Nie podoba mi się to."];
+  async function partia() {
+    wroga = rozstaw();
+    odkryte = false;
+    for (; ; ) {
+      moja = rozstaw();
+      stan = "FLEET READY";
+      const w = await wybierz(["Zaczynaj bitwę", "Losuj flotę jeszcze raz", "Wyjdź z programu"]);
+      if (w === 2) return null;
+      if (w === 0) break;
+      ton(700, 0.05, 0.03);
+    }
+    let gadal = 0;
+    const skomentuj = async (l) => {
+      if (--gadal < 0) {
+        gadal = 1;
+        await ja(losowy(l));
+      }
+    };
+    stan = "YOUR SHOT";
+    for (; ; ) {
+      for (; ; ) {
+        const pola = POLA.filter((p) => !wroga.strzaly.has(p)), w = await wybierz(["Poddaj partię", "Wyjdź z programu"], pola.map((p) => ({ l: nazwa(p), r: ramkaPola(WROGA_X, p) })));
+        if (w === 0) return false;
+        if (w === 1) return null;
+        const s = await salwa(wroga, WROGA_X, pola[w - 2], "YOU");
+        if (koniecFloty(wroga)) return true;
+        if (s === "zatopiony") await skomentuj(ZATOPILEM);
+        if (s === "pudlo") break;
+      }
+      for (; ; ) {
+        const s = await salwa(moja, MOJA_X, celuj(moja), "CPU");
+        if (koniecFloty(moja)) return false;
+        if (s === "zatopiony") await skomentuj(STRACILEM);
+        if (s === "pudlo") break;
+      }
+      stan += ". YOUR SHOT";
+    }
+  }
+  async function statki() {
+    moja = rozstaw();
+    stan = "";
+    await najedz();
+    pokazObraz(rysuj2);
+    trzymajOpcje(true);
+    try {
+      for (; ; ) {
+        const w = await partia();
+        if (w === null) break;
+        odkryte = true;
+        stan = w ? "YOU WIN" : "YOU LOSE";
+        (w ? [523, 659, 784, 1047] : [392, 330, 262, 196]).forEach((f, i) => setTimeout(() => ton(f, 0.16, 0.04), i * 130));
+        await ja(w ? "Wygrałem z komputerem. Szkoda, że nie da się tego wpisać do CV." : "Pokonał mnie sprzęt, któremu brakuje połowy pamięci.");
+        if (await wybierz(["Jeszcze jedna partia", "Wyjdź z programu"])) break;
+      }
+    } finally {
+      pokazObraz(null);
+      trzymajOpcje(false);
+    }
+    await odjedz();
+  }
+
+  // gra/src/sceny/programy.ts
+  async function przelacz() {
+    if (F().ekran) return zgas();
+    await zapal();
+    await wypisz(["SYSTEM 2.7"]);
+    await wypisz(["64K MEMORY OK", "32K MISSING"]);
+    await stacja(5);
+    await wypisz(["NO DISK", "READY."]);
+    ton(880, 0.12, 0.03);
+    zacheta();
+  }
+  async function linia() {
+    if (!F().ekran) return ja("Najpierw prąd. Ten czerwony guzik wygląda na kogoś decyzyjnego.");
+    for (let pomoc = false; ; ) {
+      const w = await wybierz(["Uruchom notatnik (NOTES)", "Zagraj w statki (BATTLESHIP)", pomoc ? "Poproś o pomoc (HELP)" : "Pokaż pliki (DIR)", "Zostaw komputer"]);
+      if (w === 0) {
+        await wpisz("NOTES");
+        await wypisz(["LOADING..."]);
+        await stacja();
+        await notatnik();
+      }
+      if (w === 1) {
+        await wpisz("BATTLESHIP.EXE");
+        await wypisz(["LOADING..."]);
+        await stacja();
+        wyczysc();
+        await statki();
+        await wypisz(["READY."]);
+      }
+      if (w === 2) {
+        if (pomoc) {
+          await wpisz("HELP");
+          await wypisz(["NONE IS COMING"]);
+          await ja("Szczery. Lubię to w maszynach.");
+        } else {
+          await wpisz("DIR");
+          await stacja(3);
+          await wypisz(["NOTES       4K", "BATTLESHIP 12K", "HELP        0K"]);
+        }
+        pomoc = !pomoc;
+      }
+      if (w === 3) return;
+      zacheta();
+    }
+  }
+  var KRESKA = "-".repeat(31);
+  var NOTATKI = [
+    { l: "Notatka: klient", t: ["CLIENT", KRESKA, "NO FACE. ONLY A QUESTION MARK.", "SAYS HE IS TEMPORARY.", "AREN'T WE ALL."], mowi: "Pisałem to na trzeźwo. Widać po interpunkcji." },
+    { l: "Notatka: rachunki", t: ["BILLS", KRESKA, "RENT ................... LATE", "POWER ................. LATER", "WHISKEY ................ PAID"], mowi: "Priorytety. Każdy śledczy musi je mieć." },
+    { l: "Notatka: do zrobienia", t: ["TO DO", KRESKA, "[X] BUY A COMPUTER", "[X] TURN IT ON", "[ ] SOLVE SOMETHING"], mowi: "Dwa z trzech. Statystycznie jestem geniuszem." }
+  ];
+  async function notatnik() {
+    wyczysc();
+    await najedz();
+    await wypisz(["NOTES 1.0", KRESKA, "3 NOTES FOUND.", "0 OF THEM HELPFUL."]);
+    for (; ; ) {
+      const w = await wybierz([...NOTATKI.map((n2) => n2.l), "Wyjdź z programu"]), n = NOTATKI[w];
+      wyczysc();
+      if (!n) break;
+      await wypisz(n.t);
+      await ja(n.mowi);
+    }
+    await odjedz();
+    await wypisz(["READY."]);
+  }
+
+  // gra/src/sceny/komputer.ts
+  async function wchodzi3() {
+    await zmienScene("komputer");
+    if (!F().komputer) {
+      F().komputer = 1;
+      await ja("Mój komputer. Ma więcej lat niż dowodów.");
+    }
+  }
+  var wysun = () => {
+    ton(180, 0.09, 0.06, "square", 90);
+    return ja("Pstryk. Wysunęło się samo powietrze. Świeższe niż w biurze.");
+  };
+  var komputer = {
+    wchodzi: wchodzi3,
+    glos: [160, 214],
+    tlo: rysujKomputer,
+    miejsca: {
+      "ekran": { uzyj: linia, obejrzyj: () => ja(F().ekran ? "Kursor mruga. Jedyny w tym biurze, który na mnie czeka." : "Widzę w nim zmęczonego faceta w kapeluszu. Wolałem, jak był włączony.") },
+      "guzik": { pchnij: przelacz, uzyj: przelacz },
+      "wysuwanie": { pchnij: wysun, uzyj: wysun },
+      "klawiatura": { uzyj: linia }
+    }
   };
 
   // gra/src/sceny/lombard.ts
@@ -1284,8 +1730,8 @@
     ton(1568, 0.35, 0.04, "sine");
     ton(2093, 0.5, 0.025, "sine");
   };
-  async function doLombardu() {
-    await zmienScene("lombard", 340, 202, "lewo");
+  async function wchodzi4() {
+    await zmienScene("lombard");
     dzyn();
     if (!F().lombard) {
       F().lombard = 1;
@@ -1293,7 +1739,6 @@
       await powiedz("lombard", "Słyszę detektywa. Pieniądze brzmią inaczej.");
     }
   }
-  var naUlice = () => zmienScene("ulica", 60, 160, "prawo");
   async function sprzedajChip() {
     await ja("Chip wojskowy. Jeden właściciel.");
     await powiedz("lombard", "Spalony.");
@@ -1302,11 +1747,24 @@
     zabierz("chip");
     daj("zeton");
   }
+  async function gogle() {
+    await ja("Ma pan coś nowego?");
+    await powiedz("lombard", "Arabskie gogle.");
+    await ja("A co to?");
+    await powiedz("lombard", "Nowy system noktowizyjny Iranu.");
+    await powiedz("lombard", "Z tego co wiem to game changer do nocnych walk.");
+    nagranie("wowSuper");
+    await ja("WOW, Super!");
+    await ja("...");
+    await ja("Chyba jednak nie będą mi potrzebne.");
+    await powiedz("lombard", "Spokojnie, na biedę noktowizora nie trzeba. Widać ją z daleka.");
+  }
   async function rozmowa2() {
+    let nowosci = true;
     await powiedz("lombard", "Kupuję, sprzedaję, nie pytam. Cennik i życiorys mam na razie zastępcze.");
     for (; ; ) {
       const chip = ma("chip");
-      const w = await wybierz([chip ? "Mam chip. Prawie działa." : "Mam charakter. Ile pan da?", "Skąd te katany?", "Czyj to kask?", "Tylko się rozglądam."]);
+      const w = await wybierz([chip ? "Mam chip. Prawie działa." : "Mam charakter. Ile pan da?", nowosci ? "Ma pan coś nowego?" : "Skąd te katany?", "Czyj to kask?", "Tylko się rozglądam."]);
       if (w === 0 && chip) {
         await ja("Mam chip. Prawie działa.");
         await powiedz("lombard", "No to dawaj ten chip.");
@@ -1315,7 +1773,11 @@
         await ja("Mam charakter. Ile pan da?");
         await powiedz("lombard", F().skrzynia ? "Tego nie skupujemy. Mamy pełny magazyn." : "Tego nie skupujemy. Przeszukaj skrzynię na ulicy, jak wszyscy.");
       }
-      if (w === 1) {
+      if (w === 1 && nowosci) {
+        nowosci = false;
+        await gogle();
+      } else if (w === 1) {
+        nowosci = true;
         await ja("Skąd te katany?");
         await powiedz("lombard", "Od trzech klientów. Każdy mówił, że to ta z filmu.");
         await ja("I która to?");
@@ -1354,11 +1816,7 @@
   var nieDotykac = () => powiedz("lombard", "Najpierw żetony, potem macanie. Mam kamerę.");
   var DIODY = [[260, 90, "#ff5a4a", 0], [249, 91, "#7dff9a", 2], [283, 98, "#ffb45a", 1], [297, 96, "#ff5a4a", 4], [252, 107, "#7dff9a", 3], [259, 108, "#ffb45a", 5], [258, 121, "#ff7a4a", 2.6]];
   var lombard = {
-    szer: 378,
-    arkusz: "detBiuro",
-    dzwiek: "biuro",
-    podloga: [[14, 207], [66, 205], [76, 200], [226, 199], [232, 195], [322, 195], [342, 193], [358, 203], [352, 212], [14, 212]],
-    skala: () => 1.2,
+    wchodzi: wchodzi4,
     tlo(t) {
       g.drawImage(img.lombard, 0, 0);
       if (jest("lombardzista")) {
@@ -1381,78 +1839,59 @@
         g.fillRect(245, 44, 50, 5);
       }
     },
-    miejsca: [
-      { n: "Drzwi na ulicę", f: f4("drzwi na ulicę", "drzwi na ulicę", "drzwiom", "z drzwiami"), r: [338, 56, 36, 142], stan: [346, 202], kier: "prawo", domysl: "otworz", wyjscie: naUlice, otworz: naUlice, uzyj: naUlice, obejrzyj: () => ja("Wyjście na deszcz. Bez paragonu."), zamknij: () => ja("Dzwonek i tak już na mnie doniósł.") },
-      { n: "Półki za kratą", f: f4("półki za kratą", "półek za kratą", "półkom", "z półkami"), r: [30, 36, 68, 96], stan: [90, 203], kier: "tyl", obejrzyj: () => ja("Cudze pamiątki. Po trzydziestu dniach już niczyje."), wez: nieDotykac },
-      { n: "Krata", f: f4("kratę", "kraty", "kracie", "z kratą"), r: [160, 72, 60, 44], stan: [196, 202], kier: "tyl", obejrzyj: () => ja("Krata od lady po sufit. Nie wiem, kto tu kogo pilnuje."), pchnij: () => ja("Solidna. Jedyna uczciwa rzecz w tym lokalu."), ciagnij: () => ja("Solidna. Jedyna uczciwa rzecz w tym lokalu.") },
-      { n: "Tabliczka", f: f4("tabliczkę „No Refunds”", "tabliczki „No Refunds”", "tabliczce", "z tabliczką"), r: [161, 51, 35, 17], stan: [178, 202], kier: "tyl", obejrzyj: () => ja("„No refunds”. Zwrotów brak. Życiowa tabliczka.") },
-      {
-        n: "Lombardzista",
-        f: f4("lombardzistę", "lombardzisty", "lombardziście", "z lombardzistą"),
-        r: [101, 75, 57, 62],
-        stan: [182, 202],
-        kier: "lewo",
-        osoba: 1,
-        domysl: "mow",
-        obejrzyj: () => ja("Wycenia człowieka, zanim ten zdąży zamknąć drzwi. Mnie skończył wyceniać dość szybko."),
-        mow: rozmowa2,
-        pchnij: () => powiedz("lombard", "Krata jest po to, żeby pan tego nie robił."),
-        rzecz: {
-          chip: sprzedajChip,
-          lupa: () => powiedz("lombard", "Lup mam czterdzieści. Detektywów przyszło czterdziestu jeden."),
-          zeton: () => powiedz("lombard", "Za żeton? Mogę panu życzyć miłego dnia. Połowę."),
-          zapalniczka: () => powiedz("lombard", "Bez papierosa to tylko pół kompletu."),
-          kubek: () => powiedz("lombard", "Antyk. Kubek też stary."),
-          makaron: () => powiedz("lombard", "Nie biorę rzeczy, które na mnie patrzą."),
-          przepustka: () => powiedz("lombard", "Tego nie widziałem, a pan mi tego nie pokazywał.")
-        }
-      },
-      { n: "Dzwonek", f: f4("dzwonek", "dzwonka", "dzwonkowi", "z dzwonkiem"), r: [187, 119, 18, 23], stan: [208, 202], kier: "lewo", domysl: "uzyj", obejrzyj: () => ja("Stoi pół metra ode mnie i patrzy. Ale dzwonek to dzwonek."), uzyj: dzwonek, pchnij: dzwonek, wez: nieDotykac },
-      { n: "Waga", f: f4("wagę", "wagi", "wadze", "z wagą"), r: [205, 122, 19, 20], stan: [214, 202], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Zawsze pokazuje mniej. Bardzo dyskretna."), uzyj: waga, pchnij: waga, wez: nieDotykac },
-      { n: "Lada", f: f4("ladę", "lady", "ladzie", "z ladą"), r: [73, 143, 152, 51], stan: [150, 203], kier: "tyl", obejrzyj: () => ja("Dębowa lada. Wsiąkło w nią więcej łez niż lakieru.") },
-      { n: "Gablota", f: f4("gablotę", "gabloty", "gablocie", "z gablotą"), r: [8, 130, 64, 71], stan: [62, 208], kier: "tyl", obejrzyj: () => ja("Najlepsze rzeczy trzyma pod szkłem. Resztę pod ladą."), otworz: nieDotykac, wez: nieDotykac },
-      { n: "Katany", f: f4("katany", "katan", "katanom", "z katanami"), r: [232, 57, 71, 29], stan: [268, 199], kier: "tyl", obejrzyj: () => ja("Trzy katany. Kto schodzi z nimi do piwnicy, wraca z przyjacielem na całe życie."), wez: async () => {
+    miejsca: {
+      "polki-za-krata": { wez: nieDotykac },
+      "lombardzista": { mow: rozmowa2, pchnij: () => powiedz("lombard", "Krata jest po to, żeby pan tego nie robił."), rzecz: {
+        chip: sprzedajChip,
+        lupa: () => powiedz("lombard", "Lup mam czterdzieści. Detektywów przyszło czterdziestu jeden."),
+        zeton: () => powiedz("lombard", "Za żeton? Mogę panu życzyć miłego dnia. Połowę."),
+        zapalniczka: () => powiedz("lombard", "Bez papierosa to tylko pół kompletu."),
+        kubek: () => powiedz("lombard", "Antyk. Kubek też stary."),
+        makaron: () => powiedz("lombard", "Nie biorę rzeczy, które na mnie patrzą."),
+        przepustka: () => powiedz("lombard", "Tego nie widziałem, a pan mi tego nie pokazywał.")
+      } },
+      "dzwonek": { uzyj: dzwonek, pchnij: dzwonek, wez: nieDotykac },
+      "waga": { uzyj: waga, pchnij: waga, wez: nieDotykac },
+      "gablota": { otworz: nieDotykac, wez: nieDotykac },
+      "katany": { wez: async () => {
         await powiedz("lombard", "Katana zostaje na ścianie.");
         await ja("A gdybym musiał kogoś ratować?");
         await powiedz("lombard", "To wtedy z kaucją.");
       } },
-      { n: "Giwery", f: f4("giwery", "giwer", "giwerom", "z giwerami"), r: [232, 87, 71, 45], stan: [268, 199], kier: "tyl", obejrzyj: () => ja("Pięć giwer. Mrugają, więc są naładowane albo zalotne."), wez: async () => {
+      "giwery": { wez: async () => {
         await powiedz("lombard", "Ma pan pozwolenie?");
         await ja("Mam lupę.");
       } },
-      { n: "Świetlówka", f: f4("świetlówkę", "świetlówki", "świetlówce", "ze świetlówką"), r: [243, 40, 54, 13], stan: [268, 199], kier: "tyl", obejrzyj: () => ja("Różowe światło. Przy nim nawet broń wygląda na prezent.") },
-      { n: "Gitara", f: f4("gitarę", "gitary", "gitarze", "z gitarą"), r: [306, 68, 24, 62], stan: [316, 199], kier: "tyl", obejrzyj: () => ja("Gitara. Ktoś zastawił marzenia, a ona dalej trzyma strój."), uzyj: async () => {
+      "gitara": { uzyj: async () => {
         for (const f of [165, 196, 247, 330]) {
           ton(f, 0.7, 0.04, "triangle");
           await czekaj(110);
         }
         await powiedz("lombard", "Za granie też się płaci. Zwykle płacę ja, żeby przestali.");
       }, wez: nieDotykac },
-      { n: "Kij", f: f4("kij", "kija", "kijowi", "z kijem"), r: [231, 143, 24, 13], stan: [248, 199], kier: "tyl", obejrzyj: () => ja("Kij, obok piła, wyżej katany. Ktoś tu się już kiedyś długo zastanawiał."), wez: nieDotykac },
-      { n: "Piła", f: f4("piłę", "piły", "pile", "z piłą"), r: [255, 140, 9, 18], stan: [258, 199], kier: "tyl", obejrzyj: () => ja("Stara piła łańcuchowa. Albo narzędzie, albo dowód."), wez: nieDotykac },
-      { n: "Radio", f: f4("radio", "radia", "radiu", "z radiem"), r: [265, 140, 26, 18], stan: [276, 199], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Lampowe radio z przyszłości, która nie nadeszła."), uzyj: radio, pchnij: radio, wez: nieDotykac },
-      { n: "Kask", f: f4("kask", "kasku", "kaskowi", "z kaskiem"), r: [293, 140, 21, 18], stan: [304, 199], kier: "tyl", obejrzyj: () => ja("Kask motocyklowy. Motocykl odjechał bez właściciela. Albo właściciel bez kasku."), wez: async () => {
+      "kij": { wez: nieDotykac },
+      "pila": { wez: nieDotykac },
+      "radio": { uzyj: radio, pchnij: radio, wez: nieDotykac },
+      "kask": { wez: async () => {
         await powiedz("lombard", "To kask Zeda.");
         await ja("Zed nie będzie miał nic przeciwko?");
         await powiedz("lombard", "Zed od dawna nie ma nic. Ani przeciwko, ani w ogóle.");
       } },
-      { n: "Szafka", f: f4("szafkę", "szafki", "szafce", "z szafką"), r: [230, 160, 91, 31], stan: [276, 199], kier: "tyl", obejrzyj: () => ja("Szafka na rzeczy, których nikt nie wykupił. I na te, o które nikt nie pyta."), otworz: () => powiedz("lombard", "Zamknięte. I tak ma być.") },
-      { n: "Kamera", f: f4("kamerę", "kamery", "kamerze", "z kamerą"), r: [345, 27, 16, 14], stan: [340, 202], kier: "tyl", obejrzyj: () => ja("Atrapa. Mrugnęła. Dobra atrapa."), mow: () => ja("Dzień dobry. To nie ja.") }
-    ]
+      "szafka": { otworz: () => powiedz("lombard", "Zamknięte. I tak ma być.") }
+    }
   };
 
   // gra/src/sceny/plac.ts
-  async function doPlacu() {
+  async function wchodzi5() {
     const pierwszy2 = !F().plac;
     await zmienScene("plac", -32, 190, "prawo", pierwszy2 ? 1 : 0);
     if (pierwszy2) {
       F().plac = 1;
-      await jedz(0, void 0, 4e3);
+      await zjazd();
     }
-    await idz(84, 186);
+    await idz(...wejscieSceny());
     if (pierwszy2) await ja("Brama. Jedyne drzwi w okolicy, których nie otwiera się kopniakiem.");
   }
-  var naUlice2 = () => zmienScene("ulica", 157, 138, "przod");
   var dotknij = async () => {
     ton(1400, 0.12, 0.05, "sawtooth", 90);
     await ja("Au. Pole siłowe działa. Zapiszę to w rubryce „dowody”.");
@@ -1467,11 +1906,7 @@
     await ja("„Out of paper”. Bez numerka nie ma kolejki. Bez kolejki nie ma nadziei.");
   };
   var plac = {
-    szer: 552,
-    deszcz: true,
-    dzwiek: "ulica",
-    podloga: [[4, 164], [56, 158], [176, 158], [208, 156], [234, 147], [318, 147], [340, 156], [384, 158], [506, 158], [514, 154], [546, 154], [546, 208], [4, 208]],
-    skala: (y) => Math.max(0.38, (y - 108) / 101),
+    wchodzi: wchodzi5,
     tlo(t) {
       g.drawImage(img.plac, 0, SH - img.plac.naturalHeight);
       if (!RUCH) return;
@@ -1509,37 +1944,24 @@
         g.fillRect(491, 38, 3, 3);
       }
     },
-    miejsca: [
-      { n: "Mur", f: f4("mur", "muru", "murowi", "z murem"), r: [342, 0, 72, 60], stan: [360, 160], kier: "tyl", obejrzyj: () => ja("Z bliska jest jeszcze wyższy. Ktoś płacił od metra."), pchnij: () => ja("Drugie podejście. Mur prowadzi.") },
-      { n: "Ścieżka na ulicę", f: f4("ścieżkę na ulicę", "ścieżki na ulicę", "ścieżce", "ze ścieżką"), r: [0, 148, 34, 68], stan: [6, 190], kier: "lewo", domysl: "uzyj", wyjscie: naUlice2, uzyj: naUlice2, obejrzyj: () => ja("Błoto prowadzi z powrotem na ulicę. Błoto zna drogę.") },
-      { n: "Kontenery", f: f4("kontenery", "kontenerów", "kontenerom", "z kontenerami"), r: [0, 57, 53, 90], stan: [48, 162], kier: "tyl", obejrzyj: () => ja("Trzy piętra, neon i widok na mur. Agent nazwałby to apartamentem."), otworz: () => ja("Ktoś otworzył od środka. I zamknął. Rozumiem aluzję.") },
-      { n: "Wieża ciśnień", f: f4("wieżę ciśnień", "wieży ciśnień", "wieży ciśnień", "z wieżą ciśnień"), r: [112, 0, 44, 84], stan: [134, 162], kier: "tyl", obejrzyj: () => ja("Wieża ciśnień. Woda ma tu lepszy widok niż mieszkańcy.") },
-      { n: "Barak", f: f4("barak", "baraku", "barakowi", "z barakiem"), r: [100, 85, 82, 40], stan: [180, 160], kier: "tyl", obejrzyj: () => ja("Blacha falista. W oknie światło, więc ktoś płaci rachunki albo nie wie, że nie musi.") },
-      { n: "Drzwi baraku", f: f4("drzwi baraku", "drzwi baraku", "drzwiom baraku", "z drzwiami baraku"), r: [183, 93, 15, 54], stan: [200, 158], kier: "lewo", domysl: "otworz", obejrzyj: () => ja("Drzwi bez klamki. Goście nieprzewidziani, dosłownie."), otworz: () => ja("Zamknięte. Za nimi ktoś bardzo głośno udaje ciszę."), pchnij: () => ja("Ktoś pcha z drugiej strony. Remis.") },
-      { n: "Ogień w beczce", f: f4("ogień w beczce", "ognia w beczce", "ogniowi", "z ogniem"), r: [130, 122, 18, 30], stan: [150, 162], kier: "tyl", obejrzyj: () => ja("Ogień w beczce. Ogrzewanie miejskie, wersja dla tych spoza miasta."), wez: () => ja("Prometeusz też tak zaczynał."), uzyj: () => ja("Ręce ciepłe. Reszta bez zmian."), rzecz: { zapalniczka: () => ja("Już się pali. Spóźniłem się o jedną beczkę."), notatka: () => ja("Dowodów nie palę. Przynajmniej nie przy świadkach.") } },
-      { n: "Beczki", f: f4("beczki", "beczek", "beczkom", "z beczkami"), r: [106, 125, 18, 27], stan: [114, 162], kier: "tyl", obejrzyj: () => ja("Beczka po oleju. Czeka na awans na piecyk."), pchnij: () => ja("Pełna. Wolę nie wiedzieć czego.") },
-      { n: "Reflektor", f: f4("reflektor", "reflektora", "reflektorowi", "z reflektorem"), r: [216, 0, 22, 22], stan: [226, 154], kier: "tyl", obejrzyj: () => ja("Reflektor. Pierwszy raz od lat ktoś zwraca na mnie uwagę.") },
-      { n: "Działko", f: f4("działko", "działka", "działku", "z działkiem"), r: [303, 3, 34, 20], stan: [326, 154], kier: "tyl", obejrzyj: () => ja("Automatyczne działko. Dział reklamacji."), mow: () => ja("Dzień dobry. Tylko patrzę. Naprawdę tylko patrzę.") },
-      { n: "Brama", f: f4("bramę", "bramy", "bramie", "z bramą"), r: [238, 34, 80, 96], stan: [277, 148], kier: "tyl", obejrzyj: () => ja("Kraty, a przed kratami pole siłowe. Komuś bardzo zależy, żebym nie przyszedł na kolację."), otworz: dotknij, uzyj: dotknij, pchnij: dotknij, ciagnij: dotknij, wez: dotknij, mow: () => ja("Sezamie, otwórz się. Trzeba było spróbować."), rzecz: { przepustka, chip: () => ja("Ten chip nie otworzy nawet tostera."), kubek: () => ja("Kawa i prąd. Tak giną amatorzy.") } },
-      { n: "Emiter pola", f: f4("emiter pola", "emitera pola", "emiterowi", "z emiterem pola"), r: [322, 104, 18, 30], stan: [334, 156], kier: "tyl", obejrzyj: () => ja("Emiter pola siłowego. Buczy tak, jakby miał rację."), uzyj: () => ja("Ani guzika, ani wtyczki. Ktoś przewidział takich jak ja.") },
-      { n: "Tablica na budce", f: f4("tablicę na budce", "tablicy na budce", "tablicy", "z tablicą"), r: [420, 40, 68, 18], stan: [452, 162], kier: "tyl", obejrzyj: () => ja("Tablica z numerkami. Pusta. Kolejka w stanie idealnym.") },
-      { n: "Okienko", f: f4("okienko", "okienka", "okienku", "z okienkiem"), r: [442, 80, 49, 44], stan: [456, 160], kier: "tyl", domysl: "mow", obejrzyj: () => ja("Budka kontroli. Biurko, lampa, brak człowieka. Czyli pełna obsada."), mow: okienko, uzyj: okienko, pchnij: okienko, rzecz: { przepustka: () => ja("Nie ma komu pokazać. Przepustka czuje się niezręcznie."), zeton: () => ja("Łapówka bez odbiorcy to zwykła zguba.") } },
-      { n: "Tabliczka", f: f4("tabliczkę „Form 27-B”", "tabliczki „Form 27-B”", "tabliczce", "z tabliczką"), r: [418, 105, 24, 18], stan: [430, 160], kier: "tyl", obejrzyj: () => ja("„Formularz 27-B”. Wydają go po okazaniu formularza 27-B."), wez: () => ja("Tabliczkę mam zostawić. Tak stoi w formularzu 27-B.") },
-      { n: "Automat z numerkami", f: f4("automat z numerkami", "automatu z numerkami", "automatowi", "z automatem"), r: [513, 100, 26, 48], stan: [524, 158], kier: "tyl", domysl: "uzyj", obejrzyj: () => ja("Automat z numerkami. Czerwony ze wstydu."), uzyj: automat, pchnij: () => ja("Zadzwoniło. W środku jest ostatni numerek i nie jest mój."), rzecz: { zeton: () => ja("Szkoda żetonu. Makaron przynajmniej smuci się razem ze mną.") } }
-    ]
+    miejsca: {
+      "ogien-w-beczce": { rzecz: { zapalniczka: () => ja("Już się pali. Spóźniłem się o jedną beczkę."), notatka: () => ja("Dowodów nie palę. Przynajmniej nie przy świadkach.") } },
+      "brama": { otworz: dotknij, uzyj: dotknij, pchnij: dotknij, ciagnij: dotknij, wez: dotknij, rzecz: { przepustka, chip: () => ja("Ten chip nie otworzy nawet tostera."), kubek: () => ja("Kawa i prąd. Tak giną amatorzy.") } },
+      "okienko": { mow: okienko, uzyj: okienko, pchnij: okienko, rzecz: { przepustka: () => ja("Nie ma komu pokazać. Przepustka czuje się niezręcznie."), zeton: () => ja("Łapówka bez odbiorcy to zwykła zguba.") } },
+      "automat-z-numerkami": { uzyj: automat, rzecz: { zeton: () => ja("Szkoda żetonu. Makaron przynajmniej smuci się razem ze mną.") } }
+    }
   };
 
   // gra/src/sceny/recepcja.ts
-  async function doRecepcji() {
-    await zmienScene("recepcja", 340, 184, "lewo");
+  async function wchodzi6() {
+    await zmienScene("recepcja");
     if (!F().recepcja) {
       F().recepcja = 1;
       await ja("Szyld mówi: klinika. Neon mówi co innego. Wierzę neonowi, jest droższy.");
     }
   }
-  var naUlice3 = () => zmienScene("ulica", 90, 152, "przod");
   var doSali = async () => {
-    if (F().wpuszczony) return doKliniki();
+    if (F().wpuszczony) return przejdz("klinika");
     ton(120, 0.25, 0.06, "sawtooth");
     await ja("Zamknięte. Ktoś tam śmieje się przez sen. Nieładnie.");
     await powiedz("recepcjonista", "Najpierw do okienka. Potem w przeszłość.");
@@ -1582,11 +2004,7 @@
   };
   var LICZNIK = "IN THE PAST: 03";
   var recepcja = {
-    szer: 378,
-    arkusz: "detBiuro",
-    dzwiek: "klinika",
-    podloga: [[40, 191], [60, 178], [188, 176], [236, 175], [338, 176], [350, 181], [350, 212], [40, 212]],
-    skala: () => 1.2,
+    wchodzi: wchodzi6,
     tlo(t) {
       g.drawImage(img.recepcja, 0, 0);
       if (jest("recepcjonista")) {
@@ -1610,25 +2028,14 @@
         g.fillRect(67, 30, 65, 25);
       }
     },
-    miejsca: [
-      { n: "Drzwi na ulicę", f: f4("drzwi na ulicę", "drzwi na ulicę", "drzwiom", "z drzwiami"), r: [346, 54, 32, 122], stan: [346, 184], kier: "prawo", domysl: "otworz", wyjscie: naUlice3, otworz: naUlice3, uzyj: naUlice3, obejrzyj: () => ja("Wyjście do teraźniejszości. Rzadko używane."), zamknij: () => ja("Zamknięte. Teraźniejszość i tak wejdzie szparą.") },
-      { n: "Drzwi do sali", f: f4("drzwi do sali", "drzwi do sali", "drzwiom do sali", "z drzwiami do sali"), r: [7, 50, 42, 138], stan: [46, 190], kier: "lewo", domysl: "otworz", wyjscie: doSali, otworz: doSali, uzyj: doSali, obejrzyj: () => ja(F().wpuszczony ? "Otwarte. To zawsze moment, w którym warto się zastanowić." : "Ciężkie drzwi do sali. Klamka tylko udaje, że coś ode mnie zależy."), pchnij: () => F().wpuszczony ? doSali() : ja("Pcham. Drzwi mają większe doświadczenie.") },
-      { n: "Napis nad drzwiami", f: f4("napis „In Session”", "napisu „In Session”", "napisowi", "z napisem"), r: [12, 25, 36, 24], stan: [60, 192], kier: "lewo", obejrzyj: () => ja("„In Session”. Sesja trwa. Nie napisali, od kiedy.") },
-      { n: "Neon", f: f4("neon „Memory Dive”", "neonu „Memory Dive”", "neonowi", "z neonem"), r: [67, 30, 65, 25], stan: [100, 182], kier: "tyl", obejrzyj: () => ja("„Memory Dive”. Speluna ze wspomnieniami. Moich i tak nikt nie kupi.") },
-      { n: "Licznik", f: f4("licznik", "licznika", "licznikowi", "z licznikiem"), r: [136, 31, 48, 24], stan: [172, 182], kier: "tyl", obejrzyj: () => ja("„W przeszłości: trzech”. W tej dzielnicy zaniżone.") },
-      { n: "Szyba", f: f4("szybę", "szyby", "szybie", "z szybą"), r: [70, 62, 110, 56], stan: [172, 181], kier: "lewo", obejrzyj: () => ja("Pancerna szyba. Przeszłość bywa agresywna."), pchnij: () => powiedz("recepcjonista", "Świeżo myta. Dwa lata temu.") },
-      { n: "Serwery", f: f4("serwery", "serwerów", "serwerom", "z serwerami"), r: [137, 78, 39, 38], stan: [184, 181], kier: "lewo", obejrzyj: () => ja("Serwery. Mrugają częściej niż on.") },
-      { n: "Człowiek za szybą", f: f4("człowieka za szybą", "człowieka za szybą", "człowiekowi za szybą", "z człowiekiem za szybą"), r: [102, 73, 44, 45], stan: [172, 181], kier: "lewo", osoba: 1, domysl: "mow", obejrzyj: () => ja("Patrzy na mnie jak na kogoś, kto już tu był i nie zapłacił."), mow: rozmowa3, rzecz: { zeton: () => powiedz("recepcjonista", "Cennika też jeszcze nie ustalono. Proszę schować."), kubek: () => powiedz("recepcjonista", "Kawa z podłogi sali? Tam ją zostawiłem. Podłoga była cieplejsza.") } },
-      { n: "Lada", f: f4("ladę", "lady", "ladzie", "z ladą"), r: [54, 125, 137, 44], stan: [120, 182], kier: "tyl", obejrzyj: () => ja("Lada po klinice. Kafelki pamiętają więcej niż klienci.") },
-      { n: "Oświadczenia", f: f4("oświadczenia", "oświadczeń", "oświadczeniom", "z oświadczeniami"), r: [123, 118, 50, 9], stan: [184, 181], kier: "lewo", obejrzyj: () => ja("„Za wspomnienia pozostawione w lokalu nie odpowiadamy”."), wez: () => powiedz("recepcjonista", "Proszę zostawić. To jedyny komplet.") },
-      { n: "Dzwonek", f: f4("dzwonek", "dzwonka", "dzwonkowi", "z dzwonkiem"), r: [174, 112, 18, 15], stan: [208, 181], kier: "lewo", domysl: "uzyj", obejrzyj: () => ja("Mosiężny dzwonek. Najbardziej wypolerowana rzecz w okolicy."), uzyj: dzwonek2, pchnij: dzwonek2, wez: () => ja("Dzwoniłby przy każdym kroku. Kiepska cecha u detektywa.") },
-      { n: "Regał z kasetami", f: f4("regał z kasetami", "regału z kasetami", "regałowi", "z regałem z kasetami"), r: [194, 64, 41, 99], stan: [214, 181], kier: "tyl", obejrzyj: () => ja("Wspomnienia na kasetach. „Szczęśliwe dzieciństwo” wypożyczone od lat."), wez: () => powiedz("recepcjonista", "Cudze wspomnienia tylko na miejscu.") },
-      { n: "Półka", f: f4("półkę", "półki", "półce", "z półką"), r: [193, 33, 40, 30], stan: [214, 181], kier: "tyl", obejrzyj: () => ja("Papiery, kurz i pudełko. Archiwum, tylko bez ambicji.") },
-      { n: "Kartka „Good Times”", f: f4("kartkę „Good Times”", "kartki „Good Times”", "kartce", "z kartką"), r: [270, 34, 45, 12], stan: [292, 181], kier: "tyl", obejrzyj: () => ja("„Dobre czasy”. Bez daty. Przezornie.") },
-      { n: "Plakat", f: f4("plakat", "plakatu", "plakatowi", "z plakatem"), r: [265, 54, 52, 50], stan: [292, 181], kier: "tyl", obejrzyj: () => ja("Palma, słońce i zero deszczu. Czyli fantastyka."), wez: () => ja("Pod spodem jest dziura. Albo klinika.") },
-      { n: "Kanapa", f: f4("kanapę", "kanapy", "kanapie", "z kanapą"), r: [236, 119, 100, 52], stan: [286, 180], kier: "przod", domysl: "uzyj", obejrzyj: () => ja("Kanapa po przejściach. Mamy wspólne tematy."), uzyj: () => ja("Usiądę i już nie wstanę. Ona na to liczy."), pchnij: () => ja("Przykręcona. Albo przyklejona. Nie sprawdzam czym.") },
-      { n: "Buty", f: f4("buty", "butów", "butom", "z butami"), r: [3, 189, 31, 16], stan: [54, 200], kier: "lewo", obejrzyj: () => ja("Trzy buty. Trzech klientów. Wolę nie liczyć nóg."), wez: () => ja("Ktoś po nie wróci. Oby w tym samym stanie.") }
-    ]
+    miejsca: {
+      "drzwi-do-sali": { wyjscie: doSali, otworz: doSali, uzyj: doSali, obejrzyj: () => ja(F().wpuszczony ? "Otwarte. To zawsze moment, w którym warto się zastanowić." : "Ciężkie drzwi do sali. Klamka tylko udaje, że coś ode mnie zależy."), pchnij: () => F().wpuszczony ? doSali() : ja("Pcham. Drzwi mają większe doświadczenie.") },
+      "szyba": { pchnij: () => powiedz("recepcjonista", "Świeżo myta. Dwa lata temu.") },
+      "czlowiek-za-szyba": { mow: rozmowa3, rzecz: { zeton: () => powiedz("recepcjonista", "Cennika też jeszcze nie ustalono. Proszę schować."), kubek: () => powiedz("recepcjonista", "Kawa z podłogi sali? Tam ją zostawiłem. Podłoga była cieplejsza.") } },
+      "oswiadczenia": { wez: () => powiedz("recepcjonista", "Proszę zostawić. To jedyny komplet.") },
+      "dzwonek": { uzyj: dzwonek2, pchnij: dzwonek2 },
+      "regal-z-kasetami": { wez: () => powiedz("recepcjonista", "Cudze wspomnienia tylko na miejscu.") }
+    }
   };
 
   // gra/src/sceny/ulica.ts
@@ -1661,9 +2068,6 @@
   var KADRY = [[0.71, 0.6623, 46.4236, 76.5804], [0.7106, 0.6629, 46.3301, 76.4388], [0.7123, 0.6648, 46.0562, 76.0242], [0.7151, 0.6679, 45.6118, 75.3501], [0.7189, 0.6722, 45.0058, 74.4288], [0.7236, 0.6775, 44.2467, 73.2714], [0.7293, 0.6839, 43.3429, 71.8882], [0.7358, 0.6913, 42.3023, 70.2889], [0.7431, 0.6995, 41.1327, 68.483], [0.7511, 0.7087, 39.842, 66.4799], [0.7599, 0.7186, 38.4383, 64.2891], [0.7693, 0.7294, 36.9297, 61.9209], [0.7793, 0.7408, 35.3247, 59.3858], [0.7899, 0.7529, 33.6321, 56.6955], [0.801, 0.7656, 31.8612, 53.8623], [0.8125, 0.7789, 30.0219, 50.9001], [0.8243, 0.7926, 28.1246, 47.824], [0.8365, 0.8066, 26.1804, 44.6505], [0.8488, 0.821, 24.2011, 41.3981], [0.8613, 0.8356, 22.199, 38.0865], [0.8739, 0.8503, 20.1876, 34.7377], [0.8864, 0.865, 18.1809, 31.3753], [0.8988, 0.8796, 16.1937, 28.025], [0.911, 0.8939, 14.2415, 24.7142], [0.9229, 0.908, 12.3408, 21.4722], [0.9344, 0.9215, 10.5085, 18.3301], [0.9453, 0.9345, 8.7624, 15.3204], [0.9555, 0.9467, 7.1205, 12.477], [0.965, 0.958, 5.6016, 9.8352], [0.9736, 0.9683, 4.2245, 7.4307], [0.9812, 0.9774, 3.0084, 5.3], [0.9877, 0.9852, 1.9724, 3.4794], [0.9929, 0.9915, 1.1353, 2.005], [0.9968, 0.9961, 0.5158, 0.9116], [0.9992, 0.999, 0.1317, 0.2328], [1, 1, 0, 0]];
   var ulica = {
     kadry: KADRY,
-    podloga: [[138, 133], [174, 133], [212, 144], [246, 156], [266, 158], [252, 170], [282, 182], [312, 200], [312, 212], [8, 212], [8, 194], [34, 180], [62, 172], [58, 158], [86, 146], [112, 137]],
-    skala: (y) => Math.max(0.2, (y - 111) / 106),
-    deszcz: true,
     tlo(t) {
       g.drawImage(img.ulica, 0, SH - img.ulica.naturalHeight);
       if (RUCH) for (const [x, y, w, h, f] of NEONY) {
@@ -1678,72 +2082,39 @@
       const k = RUCH && Math.sin(t * (F().karmiony ? 9 : 2)) > 0 ? 1 : 0;
       if (jest("pies")) g.drawImage(img.pies, k * 32, 0, 32, 22, 203, 138, 32, 22);
     } }],
-    miejsca: [
-      { n: "Mur", f: f4("mur", "muru", "murowi", "z murem"), r: [132, 0, 48, 58], stan: [158, 146], kier: "tyl", obejrzyj: () => patrzWGore("Mur. Po tamtej stronie mają windy, trawniki i ludzi, którzy nie odbierają ode mnie telefonów."), pchnij: () => ja("Wielu próbowało. Stoi."), mow: () => ja("Mówić do ściany. Czyli jak w urzędzie.") },
-      { n: "Drzwi kliniki", f: f4("drzwi kliniki", "drzwi kliniki", "drzwiom kliniki", "z drzwiami kliniki"), r: [76, 98, 18, 42], stan: [88, 147], kier: "tyl", domysl: "otworz", wyjscie: doRecepcji, otworz: doRecepcji, uzyj: doRecepcji, obejrzyj: () => ja("Wejście do kliniki. Dzwonek działa. Personel niekoniecznie.") },
-      { n: "Szyld kliniki", f: f4("szyld „Street Clinic”", "szyldu „Street Clinic”", "szyldowi", "z szyldem"), r: [40, 36, 36, 18], stan: [80, 164], kier: "lewo", obejrzyj: () => ja("„Street Clinic”. Uliczna klinika. Drzwi są kawałek dalej, pod lampą.") },
-      { n: "Szyld napraw", f: f4("szyld „Cyber Repairs”", "szyldu „Cyber Repairs”", "szyldowi", "z szyldem"), r: [226, 40, 34, 18], stan: [240, 178], kier: "tyl", obejrzyj: () => ja("Naprawiają protezy. Gwarancja do rogu ulicy. Ortografii nie obejmuje.") },
-      { n: "Drzwi do biura", f: f4("drzwi do biura", "drzwi do biura", "drzwiom do biura", "z drzwiami do biura"), r: [201, 96, 15, 40], stan: [204, 147], kier: "tyl", domysl: "otworz", wyjscie: doBiura, otworz: doBiura, uzyj: doBiura, obejrzyj: () => ja("Moje biuro. Pod szyldem motelu, więc klienci mylą się w obie strony.") },
-      { n: "Motel", f: f4("motel", "motelu", "motelowi", "z motelem"), r: [206, 67, 24, 23], stan: [212, 158], kier: "tyl", obejrzyj: () => ja("Pokoje na godziny. Karaluchy na stałe.") },
-      { n: "Lombard", f: f4("lombard", "lombardu", "lombardowi", "z lombardem"), r: [22, 78, 30, 77], stan: [60, 160], kier: "lewo", domysl: "otworz", wyjscie: doLombardu, otworz: doLombardu, uzyj: doLombardu, obejrzyj: () => ja("Lombard. Moja odznaka spędziła tu więcej czasu niż ja w pracy."), pchnij: doLombardu, mow: () => ja("Przez drzwi nikt się jeszcze nie wytargował. Wejdę.") },
-      { n: "Bar Sad Noodle", f: f4("bar „Sad Noodle”", "kucharza z „Sad Noodle”", "kucharzowi", "z kucharzem"), r: [259, 76, 30, 66], stan: [256, 168], kier: "prawo", osoba: 1, domysl: "mow", obejrzyj: () => ja("„Sad Noodle”. Smutny makaron. Nazwa jest ostrzeżeniem."), mow: kucharz, otworz: () => powiedz("kucharz", "Zamawiamy przez okienko. W środku jest gorzej."), rzecz: { zeton: zaplac, kubek: () => powiedz("kucharz", "Swojej kawy nie wnosimy. Moja jest gorsza i kosztuje.") } },
-      { n: "Skrzynia", f: f4("skrzynię", "skrzyni", "skrzyni", "ze skrzynią"), r: [0, 140, 32, 34], stan: [44, 188], kier: "lewo", domysl: "otworz", obejrzyj: () => ja("Skrzynia na odpady. W tej dzielnicy: centrum handlowe."), otworz: skrzynia, wez: skrzynia, uzyj: skrzynia, zamknij: () => ja("Zostawię otwartą. Niech się wietrzy."), pchnij: () => ja("W środku coś odepchnęło.") },
-      {
-        n: "Typ z plecakiem",
-        f: f4("typa z plecakiem", "typa z plecakiem", "typowi z plecakiem", "z typem z plecakiem"),
-        r: [105, 108, 19, 46],
-        stan: [134, 156],
-        kier: "lewo",
-        osoba: 1,
-        domysl: "mow",
-        obejrzyj: () => ja("Stoi tu od rana. Albo na kogoś czeka, albo to bardzo oszczędny napad."),
-        mow: typ,
-        pchnij: () => powiedz("typ", "Ej. Nic nie poczułem."),
-        rzecz: { kubek: async () => {
-          await ja("Kawa. Zimna, z podłogi.");
-          await powiedz("typ", "Jak w domu.");
-          zabierz("kubek");
-          await powiedz("typ", "Kod do skrzynki w klinice to 0000.");
-          await ja("Cztery zera?");
-          await powiedz("typ", "Mieli 1234, ale ktoś się włamał.");
-          daj("notatka");
-          F().kod = 1;
-        } }
-      },
-      { n: "Klientka", f: f4("klientkę", "klientki", "klientce", "z klientką"), r: [180, 107, 19, 46], stan: [170, 157], kier: "prawo", osoba: 1, domysl: "mow", obejrzyj: () => ja("Płaszcz bez łat, buty bez błota. Nie jest stąd."), mow: klientka, rzecz: { przepustka: final } },
-      {
-        n: "Pies",
-        f: f4("psa", "psa", "psu", "z psem"),
-        r: [203, 138, 32, 22],
-        stan: [196, 164],
-        kier: "prawo",
-        osoba: 1,
-        domysl: "obejrzyj",
-        obejrzyj: () => ja(F().karmiony ? "Pies. Najedzony. Jeden z nas." : "Pies. Albo bardzo pewny siebie szczur. Ma coś przy obroży."),
-        mow: async () => {
-          await powiedz("pies", F().karmiony ? "Hau." : "Wrrr.");
-          await ja(F().karmiony ? "I wzajemnie." : "Głodny. Znam ten ton.");
-        },
-        wez: async () => {
-          await powiedz("pies", "Wrrr!");
-          await ja("Negocjacje siłowe odpadają.");
-        },
-        pchnij: () => powiedz("pies", "Wrrr."),
-        ciagnij: () => powiedz("pies", "Wrrr."),
-        rzecz: { makaron: async () => {
-          if (!F().zlecenie) return ja("Najpierw niech mi ktoś za to zapłaci. Porozmawiam z klientką.");
-          zabierz("makaron");
-          F().karmiony = 1;
-          await powiedz("pies", "Mlask.");
-          await ja("Dobry pies. A co my tu mamy przy obroży?");
-          daj("przepustka");
-          await ja("Przepustka za mur. Nieaktywna, najpierw trzeba zeskanować posiadacza.");
-          await ja("Proste zlecenie właśnie przestało być proste.");
-        }, kubek: () => ja("Pies na kofeinie. Miasto nie jest gotowe.") }
-      },
-      { n: "Opony", f: f4("opony", "opon", "oponom", "z oponami"), r: [278, 143, 42, 34], stan: [272, 192], kier: "prawo", obejrzyj: () => ja("Opony. Zimowe. Optymista."), wez: () => ja("Nie mam nawet auta, do którego nie pasują.") },
-      { n: "Przejście pod bramę", f: f4("przejście pod bramę", "przejścia pod bramę", "przejściu", "z przejściem"), r: [134, 104, 44, 30], stan: [157, 134], kier: "tyl", domysl: "uzyj", wyjscie: doPlacu, uzyj: doPlacu, otworz: doPlacu, obejrzyj: () => ja("Koniec ulicy, a za nim mur i brama. Ruch w obie strony, wpuszczają w jedną.") }
-    ]
+    miejsca: {
+      "mur": { obejrzyj: () => patrzWGore("Mur. Po tamtej stronie mają windy, trawniki i ludzi, którzy nie odbierają ode mnie telefonów.") },
+      "lombard": { pchnij: () => przejdz("lombard") },
+      "bar-sad-noodle": { mow: kucharz, otworz: () => powiedz("kucharz", "Zamawiamy przez okienko. W środku jest gorzej."), rzecz: { zeton: zaplac, kubek: () => powiedz("kucharz", "Swojej kawy nie wnosimy. Moja jest gorsza i kosztuje.") } },
+      "skrzynia": { otworz: skrzynia, wez: skrzynia, uzyj: skrzynia },
+      "typ-z-plecakiem": { mow: typ, pchnij: () => powiedz("typ", "Ej. Nic nie poczułem."), rzecz: { kubek: async () => {
+        await ja("Kawa. Zimna, z podłogi.");
+        await powiedz("typ", "Jak w domu.");
+        zabierz("kubek");
+        await powiedz("typ", "Kod do skrzynki w klinice to 0000.");
+        await ja("Cztery zera?");
+        await powiedz("typ", "Mieli 1234, ale ktoś się włamał.");
+        daj("notatka");
+        F().kod = 1;
+      } } },
+      "klientka": { mow: klientka, rzecz: { przepustka: final } },
+      "pies": { obejrzyj: () => ja(F().karmiony ? "Pies. Najedzony. Jeden z nas." : "Pies. Albo bardzo pewny siebie szczur. Ma coś przy obroży."), mow: async () => {
+        await powiedz("pies", F().karmiony ? "Hau." : "Wrrr.");
+        await ja(F().karmiony ? "I wzajemnie." : "Głodny. Znam ten ton.");
+      }, wez: async () => {
+        await powiedz("pies", "Wrrr!");
+        await ja("Negocjacje siłowe odpadają.");
+      }, pchnij: () => powiedz("pies", "Wrrr."), ciagnij: () => powiedz("pies", "Wrrr."), rzecz: { makaron: async () => {
+        if (!F().zlecenie) return ja("Najpierw niech mi ktoś za to zapłaci. Porozmawiam z klientką.");
+        zabierz("makaron");
+        F().karmiony = 1;
+        await powiedz("pies", "Mlask.");
+        await ja("Dobry pies. A co my tu mamy przy obroży?");
+        daj("przepustka");
+        await ja("Przepustka za mur. Nieaktywna, najpierw trzeba zeskanować posiadacza.");
+        await ja("Proste zlecenie właśnie przestało być proste.");
+      }, kubek: () => ja("Pies na kofeinie. Miasto nie jest gotowe.") } }
+    }
   };
   async function skrzynia() {
     if (F().skrzynia) return ja("Drugi raz tam nie sięgam. Coś mi uścisnęło rękę.");
@@ -1865,12 +2236,66 @@
   }
 
   // gra/src/sceny/index.ts
-  var SCENY = { ulica, biuro, komputer, lombard, recepcja, klinika, plac };
+  var KOD = { ulica, biuro, komputer, lombard, recepcja, klinika, plac };
+
+  // gra/src/zloz.ts
+  function wzrostNa({ glab: [y1, a], przod: [y2, b] }, y) {
+    return y1 === y2 ? b : a + (b - a) * Math.max(0, Math.min(1, (y - y1) / (y2 - y1)));
+  }
+  function zlozScene(id, d, kod = {}) {
+    for (const m of Object.keys(kod.miejsca || {})) if (!d.miejsca.some((x) => x.id === m)) console.warn(`Kod sceny „${id}” zna miejsce „${m}”, którego nie ma w dane.js.`);
+    const miejsca = d.miejsca.map((m) => {
+      const akcje = {}, w = m.wyjscie;
+      if (w) akcje.wyjscie = akcje.otworz = akcje.uzyj = () => przejdz(w.scena, w.przy, w.kier);
+      for (const [cz, t] of Object.entries(m.teksty || {})) if (t) akcje[cz] = () => ja(t);
+      const { teksty: _, wyjscie: __, ...reszta } = m;
+      return { ...reszta, ...akcje, ...kod.miejsca?.[m.id] };
+    });
+    return {
+      tlo() {
+        const i = obraz(id);
+        if (i) g.drawImage(i, 0, SH - i.naturalHeight);
+      },
+      ...kod,
+      podloga: d.podloga,
+      przeszkody: d.przeszkody,
+      szer: d.szer,
+      deszcz: d.deszcz,
+      bezPostaci: d.bezPostaci,
+      dzwiek: d.dzwiek,
+      wejscie: d.wejscie,
+      zjazd: d.zjazd,
+      skala: (y) => wzrostNa(d.wzrost, y) / WZROST,
+      miejsca
+    };
+  }
+  var zloz = (dane, kod) => Object.fromEntries(Object.entries(dane.sceny).map(([id, d]) => [id, zlozScene(id, d, Object.hasOwn(kod, id) ? kod[id] : void 0)]));
 
   // gra/src/gra.ts
-  var start = (dane) => uruchom({ SCENY, RZECZY, OSOBY, LACZENIA, ODMOWY, wstep }, dane);
-  var hot = window.claude?.hot;
-  hot?.snapshot?.(() => S);
-  if (hot?.ready) hot.ready(start);
-  else start(hot?.data);
+  function start(stan2, dane = window.DANE, obrazy = {}) {
+    if (!dane) {
+      document.body.textContent = "Nie widzę pliku gra/dane.js. Jeśli gra jest w archiwum ZIP, najpierw wypakuj cały folder.";
+      return;
+    }
+    wczytajTla(dane, obrazy);
+    uruchom({ SCENY: zloz(dane, KOD), RZECZY, OSOBY, LACZENIA, ODMOWY, wstep }, stan2);
+  }
+  if (location.hash === "#edytor" && parent !== window) {
+    addEventListener(
+      "message",
+      function odbierz(e) {
+        if (e.source !== parent || e.data?.typ !== "graj") return;
+        removeEventListener("message", odbierz);
+        const { dane, obrazy, scena, x, y, kier, odWejscia } = e.data;
+        start({ scena, x, y, kier, gra: true }, dane, obrazy);
+        if (odWejscia) zacznijOd(scena);
+      }
+    );
+    parent.postMessage({ typ: "gotowe" }, "*");
+  } else {
+    const hot = window.claude?.hot;
+    hot?.snapshot?.(() => S);
+    if (hot?.ready) hot.ready(start);
+    else start(hot?.data);
+  }
 })();
