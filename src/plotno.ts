@@ -1,15 +1,10 @@
 // Płótno: wymiary, kolory, ładowanie grafik i tekst bitmapowy. Wspólne dla silnika i scen.
 import { FONT } from './font';
 import { GRAFIKI, type IdGrafiki } from './grafiki';
+import type { Dane } from './typy';
 
 export const $ = (id: string) => document.getElementById(id)!;
-export const W = 320,
-  H = 284,
-  SH = 216,
-  FW = 60,
-  FH = 116,
-  STOPY = 108,
-  WZROST = 106;
+export * from './wymiary';
 export const g = ($('c') as HTMLCanvasElement).getContext('2d')!,
   ui = $('ui'),
   root = $('gra');
@@ -36,6 +31,17 @@ for (const [k, plik] of Object.entries(GRAFIKI) as [IdGrafiki, string | null][])
     img[k].src = 'a/' + plik;
   }
 export const jest = (k: IdGrafiki) => !!img[k] && img[k].naturalWidth > 0;
+// Tła dodane w edytorze: nowe sceny i podmienione obrazy starych. gotowe = obrazy, których edytor jeszcze nie zapisał na dysku.
+export function wczytajTla(dane: Dane, gotowe: Record<string, string>) {
+  for (const [id, { tlo }] of Object.entries(dane.sceny))
+    if (tlo) {
+      const i = new Image();
+      i.src = gotowe[id] || 'a/' + tlo;
+      Object.assign(img, { [id]: i });
+    }
+}
+/** Tło sceny, jeśli już się wczytało. */
+export const obraz = (scena: string): HTMLImageElement | undefined => (Object.hasOwn(img, scena) && jest(scena as IdGrafiki) ? img[scena as IdGrafiki] : undefined);
 
 // ---------- tekst bitmapowy ----------
 const pamiec = new Map<string, HTMLCanvasElement>();

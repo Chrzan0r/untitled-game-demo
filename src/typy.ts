@@ -4,9 +4,12 @@ import type { IdGrafiki } from './grafiki';
 import type { Flaga } from './flagi';
 import type { IdOsoby } from './osoby';
 import type { IdRzeczy } from './rzeczy';
-import type { IdSceny } from './sceny';
+import type { IdSceny as IdScenyKodu } from './sceny';
 
-export type { Flaga, IdGrafiki, IdOsoby, IdRzeczy, IdSceny };
+/** Nazwa sceny z edytora. Znana dopiero w trakcie gry, więc w kodzie takiej nie wpiszesz z palca: literówka ma zatrzymać budowanie. */
+export type IdNowej = string & { readonly nowa: unique symbol };
+export type IdSceny = IdScenyKodu | IdNowej;
+export type { Flaga, IdGrafiki, IdOsoby, IdRzeczy };
 
 export type Punkt = [x: number, y: number];
 export type Prostokat = [x: number, y: number, szer: number, wys: number];
@@ -21,6 +24,8 @@ export type Czynnosc = () => void | Promise<void>;
 export type CzynnoscRzecza = (czasownik: Czasownik) => void | false | Promise<void | false>;
 
 export type Miejsce = {
+  /** stała nazwa, po której miejsce znajduje kod i wyjścia z innych scen */
+  id: string;
   /** nazwa przycisku */
   n: string;
   f: Odmiana;
@@ -42,6 +47,39 @@ export type Miejsce = {
   rzecz?: Partial<Record<IdRzeczy, CzynnoscRzecza>>;
 } & Partial<Record<Czasownik, Czynnosc>>;
 
+// ---------- dane.js: to, co ustawia się w edytorze ----------
+export type Wyjscie = {
+  scena: IdSceny;
+  /** id miejsca w tamtej scenie, przy którym staje detektyw; bez tego: punkt wejścia sceny */
+  przy?: string;
+  kier?: Kierunek;
+};
+export type DaneMiejsca = Pick<Miejsce, 'id' | 'n' | 'f' | 'r' | 'stan' | 'kier' | 'domysl' | 'osoba'> & {
+  /** co mówi detektyw po danej czynności */
+  teksty?: Partial<Record<Czasownik, string>>;
+  wyjscie?: Wyjscie;
+};
+export type DaneSceny = Pick<Scena, 'podloga' | 'przeszkody' | 'szer' | 'deszcz' | 'bezPostaci' | 'dzwiek' | 'wejscie' | 'zjazd'> & {
+  nazwa: string;
+  /** plik w gra/a/; bez tego: grafika o nazwie sceny z grafiki.ts */
+  tlo?: string;
+  /** wzrost detektywa w pikselach na dwóch wysokościach sceny: [y, wzrost] */
+  wzrost: { glab: Punkt; przod: Punkt };
+  miejsca: DaneMiejsca[];
+};
+export type Dane = { sceny: Record<string, DaneSceny> };
+
+// ---------- kod sceny: to, czego edytor nie umie ----------
+type KodMiejsca = Pick<Miejsce, 'gdy' | 'wyjscie' | 'rzecz' | Czasownik>;
+export type KodSceny = Partial<Pick<Scena, 'tlo' | 'obiekty' | 'glos' | 'rysowana' | 'kadry' | 'wchodzi'>> & {
+  /** reakcje pod nazwą (id) miejsca z dane.js */
+  miejsca?: Record<string, KodMiejsca>;
+};
+
+// ---------- rozmowa edytora z grą w ramce ----------
+export type OdGry = { typ: 'gotowe' };
+export type OdEdytora = { typ: 'graj'; dane: Dane; obrazy: Record<string, string>; scena: IdSceny; x: number; y: number; kier: Kierunek; odWejscia: boolean };
+
 /** Coś rysowanego w scenie; y decyduje, czy jest przed detektywem, czy za nim. */
 export type Obiekt = { y: number; rys: () => void };
 
@@ -54,12 +92,16 @@ export type Scena = {
   tlo: (t: number) => void;
   miejsca: Miejsce[];
   obiekty?: (t: number) => Obiekt[];
-  /** punkty pośrednie trasy, gdy prosta droga prowadzi przez przeszkodę */
-  droga?: (skad: Punkt, dokad: Punkt) => Punkt[];
+  /** wielokąty na podłodze, które trzeba obejść */
+  przeszkody?: Punkt[][];
+  /** gdzie staje i jak patrzy ktoś, kto wchodzi do sceny */
+  wejscie: { p: Punkt; kier: Kierunek };
+  /** co się dzieje przy wejściu; bez tego: detektyw staje w punkcie wejścia, a za pierwszym razem jest zjazd kamery */
+  wchodzi?: Czynnosc;
+  /** zjazd kamery po tle wyższym niż ekran: postój na górze i czas jazdy, w sekundach */
+  zjazd?: { postoj: number; czas: number };
   /** szerokość tła, gdy jest szersze niż ekran */
   szer?: number;
-  /** arkusz detektywa narysowany od razu w skali sceny */
-  arkusz?: IdGrafiki;
   /** skąd dobiega głos detektywa, gdy siedzi albo go nie widać */
   glos?: Punkt;
   deszcz?: boolean;
@@ -92,10 +134,12 @@ export type Stan = {
   flagi: Partial<Record<Flaga, 0 | 1>>;
   gra: boolean;
   siedzi?: 0 | 1;
+  /** sceny, w których detektyw już był */
+  byl: string[];
 };
 
 export type Tresc = {
-  SCENY: Record<IdSceny, Scena>;
+  SCENY: Record<string, Scena>;
   RZECZY: Record<IdRzeczy, Rzecz>;
   OSOBY: Record<IdOsoby, Osoba>;
   LACZENIA: Partial<Record<`${IdRzeczy}+${IdRzeczy}`, Czynnosc>>;
@@ -104,9 +148,9 @@ export type Tresc = {
 };
 
 /** Opcja dialogowa na liście wyboru. */
-export type Opcja = { l: string; wybor: () => void };
+export type Opcja = { l: string; wybor: () => void; /** pole do klikania w scenie zamiast wiersza w panelu */ r?: Prostokat };
 /** To, co jest pod kursorem: miejsce, przedmiot albo opcja dialogowa. */
-export type Wskazane = { f?: Odmiana; id?: IdRzeczy; domysl?: Czasownik; l?: string };
+export type Wskazane = { f?: Odmiana; id?: string; domysl?: Czasownik; l?: string };
 
 /** Podgląd stanu gry dla testów: window.gra */
 type Podglad = {
@@ -124,6 +168,8 @@ type Podglad = {
 declare global {
   interface Window {
     gra: Podglad;
+    /** gra/dane.js */
+    DANE?: Dane;
     webkitAudioContext: typeof AudioContext;
     /** Podgląd na żywo w Claude; poza nim nie istnieje. */
     claude?: { hot?: { data?: Partial<Stan>; snapshot?: (f: () => Stan) => void; ready?: (f: (dane?: Partial<Stan>) => void) => void } };

@@ -12,6 +12,7 @@ export type Flaga =
   | 'biuro' // detektyw już tu był
   | 'klient' // klient się przedstawił
   | 'komputer' // detektyw już siedział przy komputerze
+  | 'ekran' // komputer jest włączony
   // lombard
   | 'lombard' // detektyw już tu był
   // recepcja

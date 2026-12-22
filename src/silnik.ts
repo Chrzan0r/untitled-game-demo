@@ -1,7 +1,9 @@
 // Silnik: obraz 320x284 (scena 320x216 + panel), chodzenie, czasowniki, dialogi.
 // Nie zna treści gry: sceny, przedmioty i kwestie dostaje w uruchom(). Z plików treści bierze tylko typy.
 import { dzwiek, jestDzwiek, nastroj, klikniecie, brzdek, tup } from './dzwiek';
-import { $, W, H, SH, FW, FH, STOPY, WZROST, K, RUCH, g, ui, root, img, jest, szer, litery, pisz, lam, ramka } from './plotno';
+import { rysujDetektywa } from './detektyw';
+import { $, W, H, SH, WZROST, K, RUCH, g, ui, root, img, jest, obraz, szer, litery, pisz, lam, ramka } from './plotno';
+import { naPodloge, trasa } from './trasa';
 import type { Czasownik, IdOsoby, IdRzeczy, IdSceny, Kierunek, Miejsce, Opcja, Prostokat, Punkt, Stan, Tresc, Wskazane } from './typy';
 
 const CZ: [Czasownik, string][] = [
@@ -20,7 +22,7 @@ const NAZWA = Object.fromEntries(CZ) as Record<Czasownik, string>,
 
 let T: Tresc; // treść gry, podaje ją uruchom()
 
-const nowyStan = (): Stan => ({ scena: 'ulica', x: 150, y: 202, kier: 'przod', rzeczy: ['lupa', 'zapalniczka'], flagi: {}, gra: false });
+const nowyStan = (): Stan => ({ scena: 'ulica', x: 150, y: 202, kier: 'przod', rzeczy: ['lupa', 'zapalniczka'], flagi: {}, gra: false, byl: [] });
 export let S = nowyStan();
 export const F = () => S.flagi;
 const gra = (window.gra = {
@@ -58,7 +60,9 @@ let cel: { x: number; y: number; ok: (doszedl: boolean) => void } | null = null,
 // trwająca czynność; pomin kończy bieżące czekanie
 let zajete = false,
   pomin: (() => void) | null = null,
-  opcje: Opcja[] | null = null;
+  opcje: Opcja[] | null = null,
+  przygaszone: string[] | null = null; // ostatnie opcje, widoczne między wyborami, gdy włączone jest trzymajOpcje
+let trzyma = false;
 export let mowa: { kto: IdOsoby; t: string; gdzie?: Punkt } | null = null;
 let film: { k: number; n: number; do: number; v: number; ok: (() => void) | null } | null = null,
   napis: [string, string, boolean] | null = null;
@@ -78,8 +82,8 @@ const tloDzwieku = () => sc().dzwiek || S.scena;
 // Tło może być wyższe niż ekran: współrzędne sceny liczą się od dołu grafiki, a nadmiar jest nad nią (ujemne y).
 // kamera: 0 = scena do grania, 1 = sam szczyt grafiki. Wyższy obrazek wystarczy podmienić, zjazd sam się wydłuży.
 const gora = () => {
-  const i = przelot ? 'przelot' : S.scena;
-  return film || !jest(i) ? 0 : Math.max(0, img[i].naturalHeight - SH);
+  const i = obraz(przelot ? 'przelot' : S.scena);
+  return film || !i ? 0 : Math.max(0, i.naturalHeight - SH);
 };
 export const uniesienie = () => Math.round(kamera * gora());
 // Tło może być też szersze niż ekran (sc().szer): kamera jedzie w bok za detektywem, a współrzędne sceny liczą się od lewej krawędzi grafiki.
@@ -117,6 +121,11 @@ export async function jedz(cel: number, ms = 1600 + gora() * Math.abs(cel - kame
   pomin = null;
   return !stop;
 }
+// Zjazd z góry sceny w tempie ustawionym w edytorze; przedtem zmienScene(..., 1).
+export const zjazd = () => {
+  const z = sc().zjazd;
+  return jedz(0, z && z.czas * 1000, z && z.postoj * 1000);
+};
 // Intro: zjazd po szerokim kadrze (przelot.png), potem najazd klatka po klatce (najazd.webp), aż do kadru gry. false = pominięte.
 export async function intro() {
   if (!przelot) return false;
@@ -153,45 +162,11 @@ function rysujPrzelot(t: number, k: number) {
   }
 }
 const skala = (y: number) => sc().skala(y);
-// Detektyw w głębi sceny: gotowe zmniejszenia z detektyw-male.png (układ jak w chod-detektywa.py), bo przeglądarka by go rozmyła.
-// Szerokości idą co 2 piksele od MALA; w arkuszu są jedna pod drugą, a każda klatka ma piksel zapasu na obrys.
-const MALA = 12,
-  wys = (w: number) => Math.round((FH * w) / FW),
-  naSzerokosc = (k: number) => Math.min(FW, Math.max(MALA, 2 * Math.round((FW * k) / 2)));
-function klatka(kl: number, rzad: number, w: number) {
-  const h = wys(w),
-    x = -Math.round(w / 2);
-  if (w === FW) return g.drawImage(img.det, kl * FW, rzad * FH, FW, FH, x, 0, FW, FH);
-  let y = rzad * (h + 2);
-  for (let v = MALA; v < w; v += 2) y += 3 * (wys(v) + 2);
-  g.drawImage(img.detMale, kl * (w + 2), y, w + 2, h + 2, x - 1, -1, w + 2, h + 2);
-}
 function postac() {
   if (film || sc().bezPostaci || S.siedzi) return;
-  const a = sc().arkusz, // arkusz narysowany od razu w skali sceny: piksele zostają równe
-    k = a ? skala(S.y) : naSzerokosc(skala(S.y)) / FW,
-    rzad = S.kier === 'przod' ? 1 : S.kier === 'tyl' ? 2 : 0,
-    mowi = mowa && mowa.kto === 'ja' && Math.floor(performance.now() / 260) % 5 < 3;
-  const kl = cel ? 1 + (Math.floor(dyst * 8) % 8) : mowi ? 9 : 0,
-    w = Math.round(FW * k),
-    h = Math.round(FH * k),
-    x = Math.round(S.x),
-    y = Math.round(S.y - STOPY * k);
-  g.fillStyle = 'rgba(12,7,26,.55)';
-  const cw = Math.max(5, 19 * k),
-    ch = Math.max(2, 5 * k); // cień w szachownicę
-  for (let j = -Math.ceil(ch); j <= ch; j++)
-    for (let i = -Math.ceil(cw); i <= cw; i++) {
-      const r = (i / cw) ** 2 + (j / ch) ** 2;
-      if (r < 0.55 || (r < 1 && (x + i + Math.round(S.y) + j) % 2 === 0)) g.fillRect(x + i, Math.round(S.y) + j, 1, 1);
-    }
-  g.save();
-  g.translate(x, y);
-  if (S.kier === 'prawo') g.scale(-1, 1);
-  if (a && jest(a)) g.drawImage(img[a], kl * w, rzad * h, w, h, -Math.round(w / 2), 0, w, h);
-  else if (jest('det') && jest('detMale')) klatka(kl, rzad, w);
-  g.restore();
-  g.imageSmoothingEnabled = false;
+  const mowi = mowa && mowa.kto === 'ja' && Math.floor(performance.now() / 260) % 5 < 3,
+    kl = cel ? 1 + (Math.floor(dyst * 8) % 8) : mowi ? 9 : 0;
+  rysujDetektywa(g, { det: img.det, male: img.detMale, duzy: img.detBiuro }, S.x, S.y, skala(S.y), S.kier, kl);
 }
 const krople = Array.from({ length: 70 }, () => ({ x: Math.random() * 340, y: Math.random() * SH, v: 190 + Math.random() * 170 }));
 function deszcz(dt: number) {
@@ -215,7 +190,11 @@ function panel() {
   g.fillRect(0, SH, W, H - SH);
   if (przelot) return;
   if (opcje) {
-    opcje.forEach((o, i) => pisz(o.l, 5, SH - 2 + i * 15, pod === o ? K.zloto : K.mieta));
+    opcje.forEach((o, i) => o.r || pisz(o.l, 5, SH - 2 + i * 15, pod === o ? K.zloto : K.mieta));
+    return;
+  }
+  if (przygaszone) {
+    przygaszone.forEach((l, i) => pisz(l, 5, SH - 2 + i * 15, K.szary));
     return;
   }
   if (napis) {
@@ -351,7 +330,11 @@ function widokTestera() {
   g.beginPath();
   sc().podloga.forEach(p => g.lineTo(...p));
   g.closePath();
-  g.fill();
+  for (const o of sc().przeszkody || []) {
+    o.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
+    g.closePath();
+  }
+  g.fill('evenodd');
   for (const m of miejscaTu()) {
     g.strokeStyle = '#ff78d6';
     g.lineWidth = 1;
@@ -367,22 +350,6 @@ function widokTestera() {
 }
 
 // ---------- chodzenie ----------
-function naPodloge(x: number, y: number): Punkt {
-  let wew = false,
-    best = [1e9, x, y];
-  const P = sc().podloga;
-  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
-    const [ax, ay] = P[j],
-      [bx, by] = P[i];
-    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) wew = !wew;
-    const u = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
-    const qx = ax + u * (bx - ax),
-      qy = ay + u * (by - ay),
-      d = Math.hypot(x - qx, y - qy);
-    if (d < best[0]) best = [d, qx, qy];
-  }
-  return wew ? [x, y] : [best[1], best[2]];
-}
 const krokDo = (x: number, y: number) =>
   new Promise<boolean>(r => {
     cel = {
@@ -397,9 +364,8 @@ const krokDo = (x: number, y: number) =>
 export async function idz(x: number, y: number) {
   if (sc().bezPostaci) return true;
   if (cel) cel.ok(false);
-  [x, y] = naPodloge(x, y);
-  for (const p of sc().droga?.([S.x, S.y], [x, y]) || []) if (!(await krokDo(...p))) return false;
-  return krokDo(x, y);
+  for (const p of trasa(sc(), [S.x, S.y], [x, y])) if (!(await krokDo(...p))) return false;
+  return true;
 }
 let krok = 0;
 function ruch(dt: number) {
@@ -444,6 +410,17 @@ export function powiedz(kto: IdOsoby, t: string, gdzie?: Punkt) {
 }
 export const ja = (t: string) => powiedz('ja', t);
 export const czekaj = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+// To samo, ale klik lub Esc kończy czekanie; false = pominięte.
+export const czekajKlik = (ms: number) =>
+  new Promise<boolean>(r => {
+    const koniec = (caly: boolean) => {
+        clearTimeout(z);
+        pomin = null;
+        r(caly);
+      },
+      z = setTimeout(() => koniec(true), ms);
+    pomin = () => koniec(false);
+  });
 // Zaciemnienie i rozjaśnienie sceny w podanej liczbie kroków
 export const zaslon = (v: number) => {
   czarno = v;
@@ -460,12 +437,14 @@ export async function rozjasnij(n: number) {
     await czekaj(45);
   }
 }
-export function wybierz(lista: string[]) {
+// pola = miejsca do klikania w samej scenie; ich numery idą po numerach z listy.
+export function wybierz(lista: string[], pola: { l: string; r: Prostokat }[] = []) {
   return new Promise<number>(r => {
-    opcje = lista.map((l, i) => ({
-      l,
+    opcje = [...lista.map(l => ({ l })), ...pola].map((o, i) => ({
+      ...o,
       wybor: () => {
         opcje = null;
+        przygaszone = trzyma ? lista : null;
         pod = null;
         przyciski();
         r(i);
@@ -474,6 +453,13 @@ export function wybierz(lista: string[]) {
     przyciski();
   });
 }
+/** Między wyborami panel pokazuje przygaszone opcje zamiast czasowników, żeby nie migał. Samo wyłącza się po czynności. */
+export const trzymajOpcje = (v: boolean) => {
+  trzyma = v;
+  przygaszone = null;
+};
+/** Nazwa opcji pod kursorem. */
+export const wskazana = () => pod?.l;
 export async function test(nazwa: string, cecha: number, prog: number) {
   // 2k6 + cecha >= próg
   const [a, b] = gra.kosci.length > 1 ? gra.kosci.splice(0, 2) : [0, 0].map(() => 1 + Math.floor(Math.random() * 6)),
@@ -507,14 +493,34 @@ export function zabierz(id: IdRzeczy) {
   przyciski();
 }
 // zGory = 1: scena z wyższym tłem zaczyna od jego szczytu, a na dół zjeżdża się przez jedz(0).
-export async function zmienScene(scena: IdSceny, x: number, y: number, kier: Kierunek, zGory: 0 | 1 = 0) {
-  await sciemnij(6);
+// Bez współrzędnych detektyw staje w punkcie wejścia sceny.
+export async function zmienScene(scena: IdSceny, x?: number, y?: number, kier?: Kierunek, zGory: 0 | 1 = 0) {
+  const w = T.SCENY[scena].wejscie;
+  x ??= w.p[0];
+  y ??= w.p[1];
+  kier ??= w.kier;
+  if (czarno < 1) await sciemnij(6);
   Object.assign(S, { scena, x, y, kier });
   kamera = zGory;
   kameraNa(null);
   przyciski();
   nastroj(tloDzwieku());
   await rozjasnij(6);
+}
+export const wejscieSceny = () => sc().wejscie.p;
+// Przejście do sceny. przy = miejsce, przy którym detektyw się pojawia, na przykład drzwi, którymi wraca; bez tego scena robi swoje wejście.
+const TYLEM: Record<Kierunek, Kierunek> = { przod: 'tyl', tyl: 'przod', lewo: 'prawo', prawo: 'lewo' };
+export async function przejdz(id: IdSceny, przy?: string, kier?: Kierunek) {
+  const s = T.SCENY[id];
+  if (!s) return ja(`Tam nic nie ma. Dosłownie: brakuje sceny „${id}”.`);
+  const pierwszy = !S.byl.includes(id),
+    m = przy && s.miejsca.find(m => m.id === przy);
+  if (pierwszy) S.byl.push(id);
+  if (m) return zmienScene(id, ...naPodloge(s, ...punktPrzy(m)), kier || (m.kier && TYLEM[m.kier]));
+  if (s.wchodzi) return s.wchodzi();
+  const zGory = pierwszy && s.zjazd ? 1 : 0;
+  await zmienScene(id, undefined, undefined, kier, zGory);
+  if (zGory) await zjazd();
 }
 // Film z maszyną: zacznijFilm() pokazuje pierwszą klatkę, graj() odtwarza zakres klatek, koniecFilmu() wraca do sceny.
 export const zacznijFilm = () => {
@@ -533,14 +539,16 @@ export const graj = (od: number, dokad: number, naSek = 6.25) =>
 function zdanie() {
   const o = pod,
     f = pod?.f;
+  if (czas === 'idz' && sc().bezPostaci && !(o && 'wyjscie' in o)) return f ? zCzas(sugestia()!, f) : 'Wybierz, co obejrzeć z bliska';
   if (czas === 'idz') return f ? `Idź do ${f.d}` : 'Idź';
   if (pierwszy) {
     const p = T.RZECZY[pierwszy].f,
       z = f && o?.id !== pierwszy ? f : null;
     return czas === 'daj' ? `Daj ${p.b} ${z ? z.c : '…'}` : `Użyj ${p.d} ${z ? z.n : 'z…'}`;
   }
-  return NAZWA[czas] + (f ? ' ' + f[czas === 'uzyj' || czas === 'mow' ? 'd' : 'b'] : '');
+  return zCzas(czas, f);
 }
+const zCzas = (v: Czasownik, f?: Miejsce['f']) => NAZWA[v] + (f ? ' ' + f[v === 'uzyj' || v === 'mow' ? 'd' : 'b'] : '');
 const sugestia = () => (czas === 'idz' && pod && pod.f ? pod.domysl || 'obejrzyj' : null);
 function wybierzCzas(id: Czasownik) {
   if (zajete || karta) return;
@@ -563,6 +571,7 @@ async function akcja(f: () => unknown) {
   } finally {
     zajete = false;
     opcje = null;
+    trzymajOpcje(false);
     reset();
     przyciski();
   }
@@ -592,8 +601,10 @@ async function klikRzecz(id: IdRzeczy, prawy = false) {
   const v = czas;
   return akcja(() => (v === 'wez' ? powiedz('ja', 'Już to mam. Taki jestem szybki.') : odmowa(v)));
 }
+const punktPrzy = (m: Miejsce): Punkt => m.stan || [m.r[0] + m.r[2] / 2, m.r[1] + m.r[3]];
 async function klikMiejsce(m: Miejsce, domyslnie = false) {
   if (zajete) return;
+  if (sc().bezPostaci && czas === 'idz' && !m.wyjscie) domyslnie = true; // na zbliżeniu nie ma dokąd iść, więc zwykły klik robi to, co oczywiste
   let v = domyslnie ? m.domysl || 'obejrzyj' : czas;
   const z = domyslnie ? null : pierwszy;
   if (v === 'daj' && !z) {
@@ -605,8 +616,7 @@ async function klikMiejsce(m: Miejsce, domyslnie = false) {
     if (cel) cel.ok(false);
     return akcja(() => (m.obejrzyj ? m.obejrzyj() : odmowa(v)));
   }
-  const st = m.stan || [m.r[0] + m.r[2] / 2, m.r[1] + m.r[3]];
-  if (!(await idz(...st))) return;
+  if (!(await idz(...punktPrzy(m)))) return;
   if (m.kier) S.kier = m.kier;
   if (zajete) return;
   if (v === 'idz') {
@@ -665,7 +675,7 @@ function przyciski() {
     return;
   }
   if (opcje) {
-    opcje.forEach((o, i) => guzik([2, SH + 1 + i * 15, 316, 15], o.l, o.wybor, o));
+    opcje.forEach((o, i) => guzik(o.r || [2, SH + 1 + i * 15, 316, 15], o.l, o.wybor, o));
     (ui.firstChild as HTMLElement).focus({ preventScroll: true });
     pod = null;
     return;
@@ -766,6 +776,11 @@ function rozmiar() {
   root.style.width = Math.min(w, W * s) + 'px';
   root.style.height = (Math.min(w, W * s) * H) / W + 'px';
 }
+// Start od wejścia do sceny, z powitaniem i zjazdem kamery (edytor).
+export function zacznijOd(id: IdSceny) {
+  zaslon(1);
+  akcja(() => przejdz(id));
+}
 export function uruchom(tresc: Tresc, dane?: Partial<Stan>) {
   T = tresc;
   const prz = (id: string, f: (v: boolean) => void) =>
@@ -826,7 +841,7 @@ export function uruchom(tresc: Tresc, dane?: Partial<Stan>) {
         r();
       }
     }
-    if (sc().rysowana || jest(S.scena)) rysuj(n / 1000, dt);
+    if (sc().rysowana || obraz(S.scena)) rysuj(n / 1000, dt);
     requestAnimationFrame(petla);
   })(p);
 }

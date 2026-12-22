@@ -1,4 +1,7 @@
-// Dźwięk syntezowany: deszcz, buczenie, kroki i piknięcia. Bez plików.
+// Dźwięk syntezowany: deszcz, buczenie, kroki i piknięcia. Z plików są tylko nagrania z listy poniżej.
+// Nagranie leży w gra/d/ jako .ogg oraz .mp3 dla starszych Safari. Gra je <audio>, bo fetch nie działa z dysku.
+const NAGRANIA = ['wowSuper'] as const;
+const nagrania: Partial<Record<(typeof NAGRANIA)[number], HTMLAudioElement>> = {};
 let ac: AudioContext | undefined, glosn: GainNode;
 const tla: Record<string, [GainNode, number][]> = {}; // tło dźwiękowe: nazwa -> ścieżki z docelową głośnością
 export const jestDzwiek = () => ac !== undefined;
@@ -50,6 +53,15 @@ export function dzwiek(on: boolean, tlo: string) {
   }
   ac.resume();
   glosn.gain.value = on ? 1 : 0;
+  for (const id of NAGRANIA) {
+    let a = nagrania[id];
+    if (!a) {
+      a = nagrania[id] = new Audio();
+      a.src = `d/${id}.${a.canPlayType('audio/ogg; codecs="opus"') ? 'ogg' : 'mp3'}`;
+      a.load(); // w trakcie kliknięcia, bo inaczej Safari zablokuje późniejsze odtworzenie
+    }
+    a.muted = !on;
+  }
   nastroj(tlo);
 }
 export function nastroj(tlo: string) {
@@ -68,6 +80,12 @@ export function ton(f: number, dl: number, v = 0.05, typ: OscillatorType = 'squa
   o.connect(a).connect(glosn);
   o.start();
   o.stop(t + dl);
+}
+export function nagranie(id: (typeof NAGRANIA)[number]) {
+  const a = nagrania[id];
+  if (!a || a.muted) return;
+  a.currentTime = 0;
+  a.play().catch(e => console.warn(`Nagranie „${id}” nie zagrało:`, e));
 }
 export const klikniecie = () => ton(520, 0.05, 0.03),
   brzdek = () => {

@@ -23,6 +23,7 @@ export const GRAFIKI = {
   biuroOparcia: 'biuro-oparcia.png',
   detBiuro: 'detektyw-biuro.png',
   siedza: 'siedza.png',
-  komputer: null, // zbliżenie w biurze: 'komputer.png', 320×216
+  komputer: 'komputer.png', // zbliżenie w biurze, ekran zgaszony
+  komputerNajazd: 'komputer-najazd.png', // włączony ekran i najazd na niego, klatki 320×216 jedna pod drugą
 } satisfies Record<string, string | null>;
 export type IdGrafiki = keyof typeof GRAFIKI;
