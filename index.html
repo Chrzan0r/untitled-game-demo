@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><title>Przedmurze: pixel art</title>
+<meta name="claude:search" content="Grywalna scena testowa przygodówki point and click w stylu starych gier LucasArts: pixel art, panel dziewięciu czasowników i ekwipunek. Detektyw w płaszczu chodzi po deszczowej uliczce, biurze i klinice, siada w fotelu naprzeciw klienta, rozmawia, zbiera przedmioty i wjeżdża do podejrzanego skanera.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100dvh;background:#0b0714;color:#d9d2ea;font:16px/1.45 "Trebuchet MS",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+#gra{position:relative;width:320px;height:284px;overflow:hidden;background:#0a0614;user-select:none;-webkit-user-select:none;touch-action:manipulation;cursor:crosshair}
+#gra canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
+#ui button{position:absolute;padding:0;border:0;background:none;cursor:crosshair;font-size:0;-webkit-tap-highlight-color:transparent}
+#ui button:focus-visible{outline:2px solid #ffe08a;outline-offset:-2px}
+#glos{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#pasek{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px 12px}
+#pasek button{min-height:44px;padding:6px 16px;border:2px solid #64498a;background:#241a3a;border-radius:0}
+#pasek button:hover{border-color:#62c9c9}#pasek button[aria-pressed=true]{background:#40295f;border-color:#ffd66e;color:#ffd66e}
+#pasek button:focus-visible{outline:2px solid #ffe08a;outline-offset:2px}
+</style></head><body>
+<main id="gra" aria-label="Przedmurze, gra point and click"><canvas id="c" width="320" height="284"></canvas><div id="ui"></div><div id="glos" aria-live="polite"></div></main>
+<div id="pasek"><button id="hot" aria-pressed="false">Pokaż miejsca</button><button id="audio" aria-pressed="false">Dźwięk</button><button id="tester" aria-pressed="false">Widok testera</button><button id="od">Od nowa</button></div>
+<!-- Powstaje z gra/src/ poleceniem: npm run buduj -->
+<script src="gra.js"></script>
+</body></html>
