@@ -191,21 +191,23 @@
     szary: "#39325a"
   };
   var img = {};
+  function wczytaj(src) {
+    const i = new Image();
+    i.onerror = () => {
+      console.warn("Nie wczytała się grafika:", src.slice(0, 80));
+      i.removeAttribute("src");
+    };
+    i.src = src;
+    return i;
+  }
   for (const [k, plik] of Object.entries(GRAFIKI))
-    if (plik) {
-      img[k] = new Image();
-      img[k].src = "a/" + plik;
-    }
+    if (plik) img[k] = wczytaj("a/" + plik);
   var jest = (k) => !!img[k] && img[k].naturalWidth > 0;
   function wczytajTla(dane, gotowe) {
     for (const [id, { tlo }] of Object.entries(dane.sceny))
-      if (tlo) {
-        const i = new Image();
-        i.src = gotowe[id] || "a/" + tlo;
-        Object.assign(img, { [id]: i });
-      }
+      if (tlo) Object.assign(img, { [id]: wczytaj(gotowe[id] || "a/" + tlo) });
   }
-  var obraz = (scena) => Object.hasOwn(img, scena) && jest(scena) ? img[scena] : void 0;
+  var obraz = (scena) => Object.keys(img).includes(scena) && jest(scena) ? img[scena] : void 0;
   var pamiec = /* @__PURE__ */ new Map();
   var szer = (t) => [...t].reduce((s, c) => s + (FONT[c] || FONT["?"])[0], 0);
   function litery(t, kolor, { obrys = false } = {}) {
@@ -435,7 +437,7 @@
     if (!przelot) return false;
     const p = przelot;
     let ok = await jedz(0);
-    if (ok) {
+    if (ok && jest("najazd")) {
       const n = kadry().length, t0 = performance.now() + 250;
       let stop = false;
       pomin = () => {
@@ -763,9 +765,9 @@
   }
   async function zmienScene(scena, x, y, kier, zGory = 0) {
     const w = T.SCENY[scena].wejscie;
-    x ??= w.p[0];
-    y ??= w.p[1];
-    kier ??= w.kier;
+    x ?? (x = w.p[0]);
+    y ?? (y = w.p[1]);
+    kier ?? (kier = w.kier);
     if (czarno < 1) await sciemnij(6);
     Object.assign(S, { scena, x, y, kier });
     kamera = zGory;
@@ -1070,6 +1072,7 @@
     przyciski();
     let p = performance.now();
     (function petla(n) {
+      requestAnimationFrame(petla);
       const dt = Math.min(0.05, Math.max(0, (n - p) / 1e3));
       p = n;
       if (dt) fps += (1 / dt - fps) * 0.05;
@@ -1085,7 +1088,6 @@
         }
       }
       if (sc().rysowana || obraz(S.scena)) rysuj(n / 1e3, dt);
-      requestAnimationFrame(petla);
     })(p);
   }
 
@@ -2269,7 +2271,7 @@
       miejsca
     };
   }
-  var zloz = (dane, kod) => Object.fromEntries(Object.entries(dane.sceny).map(([id, d]) => [id, zlozScene(id, d, Object.hasOwn(kod, id) ? kod[id] : void 0)]));
+  var zloz = (dane, kod) => Object.fromEntries(Object.entries(dane.sceny).map(([id, d]) => [id, zlozScene(id, d, Object.keys(kod).includes(id) ? kod[id] : void 0)]));
 
   // gra/src/gra.ts
   function start(stan2, dane = window.DANE, obrazy = {}) {
